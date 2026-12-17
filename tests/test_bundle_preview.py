@@ -228,3 +228,37 @@ def test_generic_jcs_reads_its_own_numeric_output(raw):
 def test_generic_jcs_still_rejects_rounding_unsafe_integer():
     with pytest.raises(ValueError):
         codec.canonical(codec.parse(b"9007199254740993"))
+
+
+def test_sealed_executable_without_python_constants(monkeypatch):
+    import fcntl
+    import os
+    import sys
+    from dasops.bundle_preview import seal_executable
+
+    if sys.platform != 'linux' or os.uname().machine != 'x86_64':
+        pytest.skip('Linux x86-64 ABI example')
+    for name in ('F_ADD_SEALS', 'F_GET_SEALS', 'F_SEAL_WRITE', 'F_SEAL_GROW', 'F_SEAL_SHRINK', 'F_SEAL_SEAL'):
+        monkeypatch.delattr(fcntl, name, raising=False)
+    fd = os.memfd_create('test-seals', os.MFD_CLOEXEC | os.MFD_ALLOW_SEALING)
+    try:
+        os.write(fd, b'original')
+        seal_executable(fd)
+        with pytest.raises(PermissionError):
+            os.pwrite(fd, b'changed', 0)
+        with pytest.raises(PermissionError):
+            os.ftruncate(fd, 0)
+        with pytest.raises(PermissionError):
+            os.ftruncate(fd, 50)
+        assert os.pread(fd, 8, 0) == b'original'
+    finally:
+        os.close(fd)
+
+
+def test_incomplete_seal_readback_blocks_execution(monkeypatch):
+    import fcntl
+    from dasops.bundle_preview import seal_executable
+
+    monkeypatch.setattr(fcntl, 'fcntl', lambda fd, cmd, *args: 0 if args else 7)
+    with pytest.raises(OSError, match='incomplete executable seals'):
+        seal_executable(1)

@@ -52,7 +52,7 @@ class TestVendorLock(unittest.TestCase):
                    "pinType": "commit", "pinValue": "a" * 40, "floating": False}
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
-            (root / ".dasops-scaffold.json").write_text(json.dumps({"selectedSources": {"runtime": runtime}}))
+            (root / ".dasops-scaffold.json").write_text(json.dumps({"standardRelease": "1.5.0-beta.1", "selectedSources": {"runtime": runtime}}))
             lock = {"standardManifestVersion": "1.5.0-beta.1", "verifyRuntime": runtime}
             lock_path = root / "tooling_lock.json"
             lock_path.write_text(json.dumps(lock))
@@ -62,6 +62,9 @@ class TestVendorLock(unittest.TestCase):
                 self.assertEqual(enforce_vendor_lock(root), [])
                 observer.assert_called_once_with(root)
                 observer.reset_mock()
+                lock_path.write_text(json.dumps({**lock, "standardManifestVersion": "1.5.0-beta.2"}))
+                self.assertIn("edition differs", enforce_vendor_lock(root)[0])
+                observer.assert_not_called()
                 for changed in ({**runtime, "pinValue": "b" * 40},
                                 {**runtime, "uri": "https://github.com/AzzCraft/other.git"}, None):
                     with self.subTest(runtime=changed):
@@ -341,14 +344,18 @@ def _modern_runtime_fixture(root):
 @pytest.mark.parametrize('interrupt_wrapper',[False,True])
 def test_v15_runtime_read_guard_serializes_replacement(tmp_path,interrupt_wrapper):
     import fcntl
+    import os
     import subprocess
     import sys
     import time
+    # Both children run in the temporary product. Import this checkout even
+    # when DASOps is not installed in the verification environment.
+    env = dict(os.environ, PYTHONPATH=str(Path(__file__).resolve().parents[1]))
     _modern_runtime_fixture(tmp_path)
     guard_dir=tmp_path/'.cadence/tmp';guard_dir.mkdir(parents=True)
     child=subprocess.Popen([sys.executable,'-c',
         'from pathlib import Path; from dasops.scaffold_v15 import run_native; '
-        'raise SystemExit(run_native(Path.cwd(),["verify"]))'],cwd=tmp_path,
+        'raise SystemExit(run_native(Path.cwd(),["verify"]))'],cwd=tmp_path,env=env,
         stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
     writer=None
     try:
@@ -365,7 +372,7 @@ def test_v15_runtime_read_guard_serializes_replacement(tmp_path,interrupt_wrappe
         writer=subprocess.Popen([sys.executable,'-c',
             'from pathlib import Path; from dasops import scaffold_v15 as s; '
             's._install_locked=lambda *a: Path("writer-entered").write_text("entered"); '
-            's.install(Path.cwd(),Path.cwd(),True)'],cwd=tmp_path,
+            's.install(Path.cwd(),Path.cwd(),True)'],cwd=tmp_path,env=env,
             stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
         try:writer.wait(timeout=0.2)
         except subprocess.TimeoutExpired:pass

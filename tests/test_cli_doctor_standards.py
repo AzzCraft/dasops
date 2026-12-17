@@ -21,6 +21,22 @@ def _base_env() -> dict[str, str]:
 
 
 class DoctorStrictCliTests(unittest.TestCase):
+    def test_beta2_doctor_rejects_short_source_pin(self):
+        from dasops.doctor import run_doctor
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            self._write_product_repo_minimum(repo)
+            path = repo / "tooling_lock.json"
+            payload = json.loads(path.read_text())
+            payload["standardManifestVersion"] = "1.5.0-beta.2"
+            payload["sourceOfTruth"]["pinValue"] = "a" * 40
+            payload["verifyRuntime"]["pinValue"] = "1.2.0-beta.2"
+            path.write_text(json.dumps(payload))
+            self.assertEqual(run_doctor(repo).problems, [])
+            payload["sourceOfTruth"]["pinValue"] = "abcdef1"
+            path.write_text(json.dumps(payload))
+            self.assertTrue(any("schema validation failed" in p for p in run_doctor(repo).problems))
+
     def test_active_task_index_agrees_with_generated_verifier(self):
         import shutil
         from unittest.mock import patch

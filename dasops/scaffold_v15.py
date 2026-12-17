@@ -12,10 +12,12 @@ import json
 import os
 import platform
 import re
+import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
+import xml.etree.ElementTree as ET
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -24,7 +26,8 @@ import yaml
 from jsonschema import Draft202012Validator, FormatChecker
 from referencing import Registry
 
-EDITION = '1.5.0-beta.1'
+EDITION = '1.5.0-beta.2'
+SUPPORTED_EDITIONS = ('1.5.0-beta.1', EDITION)
 STATE = '.dasops-scaffold.json'
 SUITE_FILES = ('suite_lock.json', 'suite.tooling_lock.json', 'suite_version_closure.json')
 SCHEMAS = {'suite_lock.json': 'suite_lock.schema.json',
@@ -43,6 +46,10 @@ CHANGE_TEMPLATES = ('master_doc_delta.md', 'contracts_plan.md', 'verification_pl
 ENTRY_FILES = ('STANDARD_REF.md', '.dasops_product_repo', 'openspec/config.yaml',
                'openspec/schemas/das-standard/schema.yaml', 'scripts/das_scaffold.py',
                'scripts/verify', 'scripts/install_cadence_vendor.sh', 'cadencew')
+PRODUCT_PLAN_LIMIT = 256 * 1024
+PRODUCT_REPORT_LIMIT = 8 * 1024 * 1024
+PRODUCT_CHECK_LIMIT = 64
+PRODUCT_CASE_LIMIT = 10000
 
 
 class PublicationRecoveryRequired(RuntimeError):
@@ -107,9 +114,9 @@ def file_ref(path):
     return dict(kind='file', uri=path, pinType='manifest', pinValue=path, floating=False)
 
 
-def check_extension_manifest(data, schema_path, schema=None):
+def check_extension_manifest(data, schema_path, schema=None, *, edition=EDITION):
     value = json.loads(data, object_pairs_hook=_pairs)
-    if not isinstance(value, dict) or value.get('standardManifestVersion') != EDITION:
+    if edition not in SUPPORTED_EDITIONS or not isinstance(value, dict) or value.get('standardManifestVersion') != edition:
         raise ValueError('extension manifest edition differs')
     schema_check(value, schema_path, schema)
     if any(identifier == 'org.example.project' or identifier.startswith('org.example.project.')
@@ -117,7 +124,7 @@ def check_extension_manifest(data, schema_path, schema=None):
         raise ValueError('example extension is not a project fact')
 
 
-def product_manual(template, document_paths, has_extensions):
+def product_manual(template, document_paths, has_extensions, *, edition=EDITION):
     """Keep shared workflow guidance, with this product's paths and 1.5 commands."""
     before, marker, rest = template.partition('- System truth\n')
     _, change_marker, rest = rest.partition('- Change truth\n')
@@ -130,7 +137,7 @@ def product_manual(template, document_paths, has_extensions):
     return (before + marker + ''.join('  - `' + path + '`\n' for path in paths)
             + change_marker + shared + '''Section 5. Cadence integration
 
-This product uses DAS Standard 1.5.0-beta.1 and fixed Suite sources.
+This product uses DAS Standard ''' + edition + ''' and fixed Suite sources.
 The document list above reflects this project's actual inputs. Headless and
 mixed surfaces require their Surface Note; L2 requires its Context Pack.
 An extension manifest is present only when real local extensions were supplied.
@@ -180,21 +187,49 @@ replacement waits for an active native command to finish. Linked vendor paths
 are refused. A concurrent destination is preserved rather than overwritten;
 resolve that conflict before restoring the previous installation named by the error.
 
-Run the product's complete configured checks:
+Run the product checks selected by an explicit OpenSpec change plan:
 
 ```bash
-./scripts/verify
+./scripts/verify --verification-plan openspec/changes/your-change/verification_plan.md
 ```
 
 The default full scope requires completed documents, matching locked toolchain
-versions and the installed runtime. UI and mixed products also require a working
-scripts/verify-frontend supplied by the product author. The generated frontend
-script exits 1 until real product tests replace it; it does not perform visual
-comparisons or accept screenshot files as proof. Full selects this command from
-the actual UI document set, independently of the native ui.enabled setting.
-Headless products do not require that UI command. Failed or unexecuted required
-checks cannot produce an overall full pass. Creation and verification never
-grant adoption approval or reference qualification.
+versions, the installed runtime and the explicitly selected verification plan.
+Its unique das-product-checks JSON block must list actual executable product
+scripts and non-empty requiredTests using JUnit classname::name identifiers.
+The generated checks list is empty and cannot pass until the product author
+selects real tests. Headless products use the same connection for business,
+database or finite game tests; it does not automatically verify those domains.
+The generated CI command selects the change requested during creation. If no
+change was requested, replace its explicit your-change path before running CI.
+When the delivery scope changes, update that selection to the approved plan.
+
+Each script receives a fresh DAS_TEST_REPORT path and must write its native
+JUnit XML there, for example with pytest --junitxml="$DAS_TEST_REPORT". A zero
+exit code, an old report elsewhere or aggregate XML counters are insufficient.
+The checker reads actual testcase nodes and refuses missing reports, zero tests,
+duplicate cases, missing required cases, failures/errors and skipped required
+cases. Reports, stdout, stderr and a result receipt remain in a new ignored
+.cadence/out/product-checks directory, including after failure. Receipts bind
+the selected plan and report digests and record Git revision/dirty observations.
+These reports are supplied by the selected product scripts, not independently
+collected protected evidence. They confer no release qualification.
+
+UI and mixed products must select a frontend check whose command is exactly
+scripts/verify-frontend. The generated frontend script exits 1 until real product
+tests replace it; it does not perform visual comparisons or accept screenshot
+files as proof. UI applicability comes from the actual document set,
+independently of native ui.enabled. Headless products do not require that UI
+command. Failed or unexecuted required checks cannot produce an overall full
+pass. Creation and verification never grant adoption approval or qualification.
+
+Replay interpretation (see [Cadence docs/REPLAY.md](https://github.com/AzzCraft/cadence-oss/blob/main/cadence-core/docs/REPLAY.md)):
+
+- Output snapshot comparison checks recorded output bytes; it does not rerun business operations.
+- Business replay requires the selected real operation, its inputs/state and checks of its new results.
+- Model reruns require the chosen model/configuration and an actual new output assessment; matching snapshots do not prove this happened.
+- Protected side-effect checks use the original authorized operation and its authoritative receipts/readback; ordinary JUnit does not replace them.
+- Historical decision replay would recompute a decision from fixed historical facts and exact policy/verifier identities. This scaffold currently provides no dedicated entrypoint for that recomputation. Any such result must state its supported scope and does not authorize a current operation.
 
 CI preparation:
 
@@ -205,27 +240,99 @@ Before enabling full CI, configure the workflow's Python and Git versions to
 match tooling_lock.json, prepare the selected Suite workspace, and run the fixed
 installer above on the runner. The ignored local vendor installation is not
 included in a fresh checkout. Complete the documents and applicable product tests
-as well. The starter CI keeps full verification and will fail until these inputs
-are ready; a scaffold-only check is not a replacement for that full gate.
+as well, and pass the selected --verification-plan to the CI verify command.
+The starter CI keeps full verification and will fail until these inputs are
+ready; a scaffold-only check is not a replacement for that full gate.
 ''')
 
 
-def verification_plan(template, document_paths, *, has_ui=None):
+def verification_plan(template, document_paths, *, has_ui=None, edition=EDITION):
     before, entry_marker, rest = template.partition('## Verify entrypoints\n')
     _, boundary_marker, rest = rest.partition('## Boundary checks (fail fast)\n')
     strategy, evidence_marker, _ = rest.partition('## Evidence required in PR\n')
     if not (entry_marker and boundary_marker and evidence_marker):
         raise ValueError('verification plan template sections are missing')
     ui = bool(set(DOCUMENT_PATHS['ui_spec']) & set(document_paths)) if has_ui is None else has_ui
+    guidance = '''
+## Claims selected by this change
+
+Use the selected Standard's `guides/domain-behavior-and-reuse.md` §§17–22
+only for applicable claims. Link each claim to the actual version, independent
+expected result, named case below and raw outcome. Examples:
+
+- Component replacement phase, in-flight work and cleanup on failure (§17).
+- Selected configuration and observed values (§18). Executed model or generated
+  output, supported semantics, hand edits and consumer readback (§19).
+- AI judgment used for acceptance, independent answers, preset criteria,
+  every attempt and fallback (§20).
+- One migration record covering conversion, writers, cutover, recovery point
+  and readback after target writes (§§21–22).
+
+These prompts add no automatic checks. Keep unverified combinations explicit.
+''' if edition == '1.5.0-beta.2' else ''
     return (before + '## Canonical documents\n\n'
             + ''.join('- `' + path + '`\n' for path in document_paths)
-            + '\n' + entry_marker + '''
+            + guidance + '\n' + entry_marker + '''
 | Area | Command | Notes |
 |---|---|---|
 | Structure | ./scripts/verify --scope scaffold | Structure and pending inputs only; not full verification |
-| System | ./scripts/verify | Required full scope: completed documents, matching toolchain, fixed runtime and applicable product tests |
+| System | ./scripts/verify --verification-plan openspec/changes/your-change/verification_plan.md | Required full scope: completed documents, matching toolchain, fixed runtime and selected product tests |
 '''
             + ('| Frontend | ./scripts/verify-frontend | Required by full for this UI/mixed product; replace the failing stub with real product tests |\n' if ui else '')
+            + '''
+## Selected product checks
+
+Select this change plan explicitly with --verification-plan. Replace the empty
+list below with the actual product checks; the empty list deliberately fails.
+Each check needs a unique id, an area, a product-relative executable command and
+non-empty requiredTests using the native JUnit classname::name identifiers.
+The same case or command must not be selected twice. Business, database and
+finite game checks use this same interface when selected by the product plan.
+
+```das-product-checks
+{"schemaVersion": 1, "checks": []}
+```
+
+For example, an individual check can be
+`{"id":"orders","area":"business","command":"scripts/verify-orders","requiredTests":["tests.test_orders::test_refund_total"]}`.
+The script must execute the real tests and write native JUnit XML to the fresh
+DAS_TEST_REPORT path, for example `python -m pytest --junitxml="$DAS_TEST_REPORT" tests/test_orders.py`.
+An exit code alone is insufficient. Missing/empty reports, duplicate cases,
+failure/error nodes, missing required cases and skipped required cases fail.
+Reports and stdout/stderr remain under .cadence/out/product-checks with plan and
+report digests, executed case IDs and Git revision/dirty observations.
+The product supplies these reports. Independent collection and acceptance are separate.
+
+## Scenario selection
+
+First confirm the rule, an example and its independently derived expected result.
+Keep unresolved questions visible. In the Master, link each selected scenario under
+its FR to a local .feature file and its optional matching ID fragment. Record both
+Workflows and Requirements, Contracts and Gate before the scenario in Appendix J
+format. The gate names the check ID. Map each expanded required JUnit case in
+this plan outside fenced examples. One example follows.
+
+```markdown
+- BDD case: `SCN-001` → `tests.test_orders::test_refund_total`
+```
+
+Use one row per selected variant. Missing mappings leave coverage unknown.
+Read the check receipt for execution and the authorized decision for acceptance.
+Keep the six-column task table. Document an explicit choice to omit an optional
+method separately from missing applicability facts.
+
+See [Cadence docs/REPLAY.md](https://github.com/AzzCraft/cadence-oss/blob/main/cadence-core/docs/REPLAY.md):
+output snapshot comparison checks recorded bytes; business replay must execute
+the real operation; model reruns must run the selected model and assess new
+output; protected side-effect checks require authoritative operation receipts
+and readback. A snapshot comparison cannot be reported as a business rerun.
+Historical decision replay requires fixed historical facts and exact
+policy/verifier identities. This scaffold currently provides no dedicated
+entrypoint for that recomputation; an implementation must state its actual
+supported scope. Recomputing a historical decision does not authorize a current
+operation.
+'''
+            + ('For this UI/mixed product, include area `frontend` with command `scripts/verify-frontend` and its actual required UI test IDs.\n' if ui else '')
             + '\n' + boundary_marker + strategy + evidence_marker + '''
 - Record the exact commands, exit codes, scope, source/runtime identities and retained output paths.
 - List pending inputs and checks that failed or were not run; a scaffold pass is not a full pass.
@@ -391,16 +498,23 @@ def author_section(entry, source):
     return ''.join(selected)
 
 
-def document_prose(text):
+def document_prose(text, *, product_blocks=None):
     """Visible Markdown for metadata, headings, pending fields and references."""
     rows=[];fence=None;comment=False;code=None
+    block_start = None
     lines = text.splitlines()
     for row, line in enumerate(lines):
         mark=re.match(r'^ {0,3}(`{3,}|~{3,})(.*)$',line)
         if fence is not None:
-            if mark and mark[1][0]==fence[0] and len(mark[1])>=len(fence) and not mark[2].strip():fence=None
+            if mark and mark[1][0]==fence[0] and len(mark[1])>=len(fence) and not mark[2].strip():
+                if block_start is not None:
+                    product_blocks.append('\n'.join(lines[block_start:row]))
+                    block_start = None
+                fence=None
             continue
         if not comment and code is None and mark:
+            if product_blocks is not None and line.rstrip(' \t') == '```das-product-checks':
+                block_start = row + 1
             fence=mark[1];continue
         visible=[];index=0
         while index < len(line):
@@ -422,6 +536,8 @@ def document_prose(text):
             else:
                 visible.append(line[index]);index+=1
         rows.append(''.join(visible))
+    if block_start is not None:
+        raise ValueError('verification plan requires exactly one complete das-product-checks JSON block')
     return '\n'.join(rows)
 
 
@@ -461,7 +577,9 @@ def select_document_path(kind, master_refs, fields=None):
     return next(iter(choices))
 
 
-def document_check(kind, data, authors, *, project=None, master_profile=None, manifest=None, document_path=None):
+def document_check(kind, data, authors, *, project=None, master_profile=None, manifest=None, document_path=None, edition=EDITION):
+    if edition not in SUPPORTED_EDITIONS: raise ValueError('unsupported scaffold edition')
+    if manifest is not None and manifest.get('standardVersion') != edition: raise ValueError('document manifest edition differs')
     text = document_prose(data.decode('utf-8')); fields = metadata(text)
     required = manifest['requiredDocMetadata'][kind] if manifest is not None else ('Doc ID', 'Owner', 'Status', 'Governing standard')
     for key in required:
@@ -474,8 +592,8 @@ def document_check(kind, data, authors, *, project=None, master_profile=None, ma
         except ValueError: raise ValueError(kind + ': Last updated must be YYYY-MM-DD')
     if fields['Status'] not in ('draft', 'active', 'frozen', 'deprecated'):
         raise ValueError(kind + ': invalid Status')
-    if not re.search(r'\bv?' + re.escape(EDITION) + r'(?![\w+-]|\.\w)', fields['Governing standard']):
-        raise ValueError(kind + ': Governing standard must name ' + EDITION)
+    if not re.search(r'\bv?' + re.escape(edition) + r'(?![\w+-]|\.\w)', fields['Governing standard']):
+        raise ValueError(kind + ': Governing standard must name ' + edition)
     if kind == 'master_doc':
         if fields.get('Doc family role') != 'canonical_entrypoint': raise ValueError('Master must be canonical_entrypoint')
         project = fields.get('Project slug', '')
@@ -605,8 +723,9 @@ def _publish(staged, destination, empty_inode=None):
 def create(*, factory_root, dest_dir, master_doc_path, ui_spec_path=None,
            from_suite=None, headless_note_path=None, context_pack_path=None,
            extension_manifest_path=None, change_id=None, intent='', init_git=True,
-           overwrite=False, change_empty=False):
+           overwrite=False, change_empty=False, edition=EDITION):
     from .repo_factory import maybe_git_init, finalize_bootstrap_provenance, new_change, ensure_product_repo_permissions
+    if edition not in SUPPORTED_EDITIONS: raise ValueError('unsupported scaffold edition')
     if not from_suite: raise ValueError('1.5 create requires --from-suite with a fixed synced workspace')
     if not init_git: raise ValueError('first 1.5 scaffold supports Git bootstrap only')
     if sys.platform != 'linux': raise ValueError('1.5 scaffold currently supports Linux')
@@ -625,14 +744,14 @@ def create(*, factory_root, dest_dir, master_doc_path, ui_spec_path=None,
     identity, templates, helper = code_identity(modules['dasops'], Path(factory_root), pins['dasops'])
     standard = modules['das-standard']; cadence = modules['cadence-oss']
     standard_data = source_snapshot(standard, ['VERSION', 'standard_manifest.json', 'template_catalog.json'], pins['das-standard'])
-    if standard_data['VERSION'][0].decode().strip() != EDITION: raise ValueError('Suite does not select Standard ' + EDITION)
+    if standard_data['VERSION'][0].decode().strip() != edition: raise ValueError('Suite does not select Standard ' + edition)
     manifest = json.loads(standard_data['standard_manifest.json'][0]);catalog = json.loads(standard_data['template_catalog.json'][0])
-    if manifest.get('standardVersion') != EDITION or catalog.get('standardVersion') != EDITION: raise ValueError('Standard catalog/manifest edition mismatch')
+    if manifest.get('standardVersion') != edition or catalog.get('standardVersion') != edition: raise ValueError('Standard catalog/manifest edition mismatch')
     entries = {e['docType']: e for e in catalog['templates']}
     standard_files=set(SCHEMAS.values()) | {'standard_manifest.schema.json','template_catalog.schema.json'} | {e['artifactPath'] for e in entries.values()}
     standard_data.update(source_snapshot(standard, sorted(standard_files), pins['das-standard']))
     authors = {kind: author_section(e, standard_data[e['artifactPath']][0]) for kind,e in entries.items()}
-    master = read(master_doc_path); fields, _ = document_check('master_doc', master, authors, manifest=manifest)
+    master = read(master_doc_path); fields, _ = document_check('master_doc', master, authors, manifest=manifest, edition=edition)
     master_refs=document_references(master.decode())
     profile = fields['Interaction profile']; documents = {'master_doc': ('docs/master_doc.md', master)}
     inputs = {'ui_spec': ui_spec_path, 'headless_surface_note': headless_note_path, 'context_pack': context_pack_path}
@@ -642,20 +761,20 @@ def create(*, factory_root, dest_dir, master_doc_path, ui_spec_path=None,
         if source is not None:
             data = read(source)
             path = select_document_path(kind, master_refs, metadata(data.decode()))
-            document_check(kind, data, authors, project=fields['Project slug'], master_profile=profile, manifest=manifest, document_path=path)
+            document_check(kind, data, authors, project=fields['Project slug'], master_profile=profile, manifest=manifest, document_path=path, edition=edition)
             documents[kind] = (path, data)
     extension = read(extension_manifest_path) if extension_manifest_path else None
     if extension is None and 'local_extension_manifest.json' in master_refs:
         raise ValueError('Master references a missing extension manifest')
     if extension is not None:
         check_extension_manifest(extension, standard / 'local_extension_manifest.schema.json',
-                                 json.loads(standard_data['local_extension_manifest.schema.json'][0]))
+                                 json.loads(standard_data['local_extension_manifest.schema.json'][0]), edition=edition)
         if 'local_extension_manifest.json' not in master_refs: raise ValueError('Master must reference supplied extension manifest')
     suite_commit = git(suite, 'rev-parse', 'HEAD')
     suite_data = source_snapshot(suite, [*SUITE_FILES, 'schemas'], suite_commit)
     upstream = {name: suite_data[name][0] for name in SUITE_FILES}
     closure = json.loads(upstream['suite_version_closure.json']);tooling = json.loads(upstream['suite.tooling_lock.json'])
-    if closure['standardVersion'] != EDITION or closure['standardManifestVersion'] != EDITION: raise ValueError('Suite closure edition differs')
+    if closure['standardVersion'] != edition or closure['standardManifestVersion'] != edition: raise ValueError('Suite closure edition differs')
     for key, name in [('standard','das-standard'), ('factory','dasops'), ('verifyRuntime','cadence-oss')]:
         if closure['refs'][key]['pinValue'] != pins[name]: raise ValueError('Suite selection changed during creation')
     native_data = source_snapshot(cadence, ['cadence-registry/registry.json', 'cadence-core/internal/config/config.schema.json'], pins['cadence-oss'])
@@ -671,7 +790,7 @@ def create(*, factory_root, dest_dir, master_doc_path, ui_spec_path=None,
     derived = json.loads(json.dumps(closure));derived['$schema'] = 'standard/suite_version_closure.schema.json'
     derived['suiteLockRef'] = file_ref(prefix+'suite_lock.json')
     derived['lockRefs'] = dict(suiteToolingLock=file_ref(prefix+'suite.tooling_lock.json'), repoToolingLock=file_ref('tooling_lock.json'))
-    lock = dict(schemaVersion='1.0.0', standardManifestVersion=EDITION,
+    lock = dict(schemaVersion='1.0.0', standardManifestVersion=edition,
                 sourceOfTruth=dict(kind='git', uri='.', pinType='commit', pinValue='0'*40, floating=False),
                 verifyRuntime=closure['refs']['verifyRuntime'], suiteVersionClosureRef=file_ref('tooling/das/suite_version_closure.json'),
                 suiteLockRef=derived['suiteLockRef'], verifyRegistryRef=file_ref(VENDOR+'/cadence-registry/registry.json'),
@@ -704,12 +823,17 @@ def create(*, factory_root, dest_dir, master_doc_path, ui_spec_path=None,
                 lambda match: '\n'.join(match[1]+'- '+match[2]+path+match[2] for path in document_paths),
                 guidance.read_text()))
         plan = staged/'openspec/schemas/das-standard/templates/verification_plan.md'
-        plan.write_text(verification_plan(plan.read_text(), document_paths, has_ui='ui_spec' in documents))
+        plan.write_text(verification_plan(plan.read_text(), document_paths, has_ui='ui_spec' in documents, edition=edition))
         if profile == 'headless' and 'ui_spec' not in documents:
             for guidance in staged.rglob('*.md'):
                 guidance.write_text(guidance.read_text().replace('docs/ui_spec.md','docs/headless_surface_note.md'))
         delta=staged/'openspec/schemas/das-standard/templates/master_doc_delta.md'
-        delta.write_text(delta.read_text().replace('./scripts/verify --mode backend','./scripts/verify'))
+        delta_text = delta.read_text().replace('./scripts/verify --mode backend','./scripts/verify')
+        if edition == '1.5.0-beta.2':
+            delta_text += ('\nFor changed claims, link the owning Module Doc or Master record '
+                           'and the selected verification plan (Standard guide '
+                           '`guides/domain-behavior-and-reuse.md` §§17–22).\n')
+        delta.write_text(delta_text)
         (staged / 'docs/ui_spec.md').unlink(missing_ok=True)
         (staged / 'local_extension_manifest.json').unlink(missing_ok=True)
         # Adapt remaining factory-owned path mentions before importing user bytes.
@@ -730,12 +854,12 @@ def create(*, factory_root, dest_dir, master_doc_path, ui_spec_path=None,
         (staged/'cadence.yaml').write_text(yaml.safe_dump(native,sort_keys=False))
         native_schema=native_data['cadence-core/internal/config/config.schema.json'][0]
         (staged/'tooling/das/native-config.schema.json').write_bytes(native_schema)
-        (staged/'VERIFY_REQUIREMENTS.md').write_text('# Product verification scope\n\n`./scripts/verify --scope scaffold` checks generated structure, documents and fixed sources.\n`./scripts/verify` also requires completed documents, an installed fixed runtime and applicable product checks.\nThe current core scanner does not execute UI tests or certify complete DAS conformance.\n')
-        (staged/'README.md').write_text('# DAS '+EDITION+' product scaffold\n\nCanonical documents:\n'+''.join('- '+path+'\n' for path,_ in documents.values())+'\nRun `./scripts/verify --scope scaffold` before runtime installation.\nInstall from the selected fixed Suite with `./scripts/install_cadence_vendor.sh --from-suite /path/to/suite`.\nThen run `./cadencew doctor` and `./cadencew verify --profile dev`.\nDefault `./scripts/verify` fails when documents, the runtime or an applicable UI runner are unfinished.\nCreation does not grant approval or certify full DAS conformance.\n')
+        (staged/'VERIFY_REQUIREMENTS.md').write_text('# Product verification scope\n\n`./scripts/verify --scope scaffold` checks generated structure, documents and fixed sources.\nFull verification requires `--verification-plan openspec/changes/your-change/verification_plan.md`, completed documents and an installed fixed runtime.\nThe selected plan must have one non-empty das-product-checks block listing executable scripts and required JUnit classname::name cases. Each script writes its native report to DAS_TEST_REPORT; exit 0 alone cannot pass.\nUI/mixed products must include frontend with command scripts/verify-frontend. Headless business/database/game checks use the same selected-test interface.\nReports and failed-command logs remain in ignored .cadence/out/product-checks directories. The current core scanner does not execute UI tests or certify complete DAS conformance.\n')
+        (staged/'README.md').write_text('# DAS '+edition+' product scaffold\n\nCanonical documents:\n'+''.join('- '+path+'\n' for path,_ in documents.values())+'\nRun `./scripts/verify --scope scaffold` before runtime installation.\nInstall from the selected fixed Suite with `./scripts/install_cadence_vendor.sh --from-suite /path/to/suite`.\nThen run `./cadencew doctor` and `./cadencew verify --profile dev`.\nSelect actual product tests in the OpenSpec change verification plan and run `./scripts/verify --verification-plan openspec/changes/your-change/verification_plan.md`.\nFull verification fails for an absent/empty plan, unfinished inputs or missing/failing required JUnit cases; exit 0 alone is insufficient.\nCreation does not grant approval or certify full DAS conformance.\n')
         manual=staged/'docs/USER_MANUAL.md'
         manual.write_text(product_manual(manual.read_text(),
                           [path for path,_ in documents.values()],
-                          (staged/'local_extension_manifest.json').is_file()))
+                          (staged/'local_extension_manifest.json').is_file(), edition=edition))
         (staged/'vendor/README.md').write_text('''# Vendor folder
 
 Run this from the product root to install the selected Cadence source and resources:
@@ -760,10 +884,13 @@ The canonical Standard entry remains STANDARD_REF.md.
                 'it does not scan for stray task plans or legacy delta folders. '
                 'Review these path rules explicitly; a verify pass does not prove them.'))
         ci = staged/'.github/workflows/ci.yml'
+        selected_plan = 'openspec/changes/'+(change_id or 'your-change')+'/verification_plan.md'
         ci.write_text(ci.read_text().replace('          persist-credentials: false\n',
-                      '          persist-credentials: false\n          fetch-depth: 0\n', 1))
-        (staged/'STANDARD_REF.md').write_text('# Governing Standard\n\nDAS '+EDITION+'\n\n'+json.dumps(closure['refs']['standard'],sort_keys=True)+'\n')
-        state=dict(standardRelease=EDITION, projectId=fields['Project slug'], interactionProfile=profile,
+                      '          persist-credentials: false\n          fetch-depth: 0\n', 1).replace(
+                      '          ./scripts/verify\n',
+                      '          ./scripts/verify --verification-plan '+shlex.quote(selected_plan)+'\n', 1))
+        (staged/'STANDARD_REF.md').write_text('# Governing Standard\n\nDAS '+edition+'\n\n'+json.dumps(closure['refs']['standard'],sort_keys=True)+'\n')
+        state=dict(standardRelease=edition, projectId=fields['Project slug'], interactionProfile=profile,
                    documents={kind:path for kind,(path,_) in documents.items()}, selectedSources=selected,
                    standardFileDigests=standard_digests,
                    nativeSchemaDigest=digest(native_schema),
@@ -772,7 +899,7 @@ The canonical Standard entry remains STANDARD_REF.md.
         (staged/'scripts/das_scaffold.py').write_bytes(helper)
         for name,command in [('verify','verify'),('install_cadence_vendor.sh','install')]:
             (staged/'scripts'/name).write_text('#!/usr/bin/env bash\nset -euo pipefail\nROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"\nexec "${PYTHON:-python3}" -B "$ROOT/scripts/das_scaffold.py" '+command+' --repo-root "$ROOT" "$@"\n')
-        (staged/'scripts/verify-frontend').write_text('#!/usr/bin/env bash\nset -euo pipefail\necho "Implement the product UI tests in scripts/verify-frontend; core checks and evidence-file presence do not execute UI tests." >&2\nexit 1\n')
+        (staged/'scripts/verify-frontend').write_text('#!/usr/bin/env bash\nset -euo pipefail\necho "Implement the product UI tests in scripts/verify-frontend and write native JUnit XML to DAS_TEST_REPORT; core checks and evidence-file presence do not execute UI tests." >&2\nexit 1\n')
         (staged/'cadencew').write_text('#!/usr/bin/env bash\nset -euo pipefail\nROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"\nexec "${PYTHON:-python3}" -B "$ROOT/scripts/das_scaffold.py" run --repo-root "$ROOT" -- "$@"\n')
         doc_lines='\n'.join('    - '+path for path,_ in documents.values())
         for p in [staged/'openspec/config.yaml', staged/'openspec/schemas/das-standard/schema.yaml',
@@ -823,22 +950,25 @@ def check_entry_files(root, documents):
             raise ValueError('OpenSpec document context differs from actual documents')
 
 
-def verify(root, scope='scaffold'):
+def verify(root, scope='scaffold', verification_plan=None):
     root=Path(root).resolve();problems=[];pending=[];checks=[]
     toolchain=dict(expected=[],observed=[],problems=[])
     try:
         state=load(root/STATE)
-        if state['standardRelease']!=EDITION: raise ValueError('unsupported scaffold edition')
+        edition=state['standardRelease']
+        if edition not in SUPPORTED_EDITIONS: raise ValueError('unsupported scaffold edition')
         check_entry_files(root, state['documents'])
         base=root/'tooling/das/standard'
         for name,expected in state['standardFileDigests'].items():
             if digest(read(local(base,name)))!=expected:raise ValueError('Standard mirror changed: '+name)
         catalog=load(base/'template_catalog.json')
+        if read(base/'VERSION').decode().strip()!=edition or catalog.get('standardVersion')!=edition:
+            raise ValueError('Standard mirror edition differs from scaffold')
         authors={e['docType']:author_section(e,read(local(base,e['artifactPath']))) for e in catalog['templates']}
         for kind,author in authors.items():
             if digest(author.encode())!=state['documentAuthors'][kind]:raise ValueError('template author changed: '+kind)
         manifest=load(base/'standard_manifest.json')
-        docs=state['documents'];master=read(local(root,docs['master_doc']));fields,_=document_check('master_doc',master,authors,manifest=manifest)
+        docs=state['documents'];master=read(local(root,docs['master_doc']));fields,_=document_check('master_doc',master,authors,manifest=manifest,edition=edition)
         master_refs=document_references(master.decode())
         required=required_documents(fields, master_refs)
         if not required<=set(docs):raise ValueError('missing conditional documents')
@@ -847,12 +977,12 @@ def verify(root, scope='scaffold'):
         identifiers=set()
         for kind,path in docs.items():
             if kind!='master_doc' and path not in master_refs:raise ValueError('Master does not reference '+path)
-            doc_fields,items=document_check(kind,read(local(root,path)),authors,project=state['projectId'],master_profile=state['interactionProfile'],manifest=manifest,document_path=path)
+            doc_fields,items=document_check(kind,read(local(root,path)),authors,project=state['projectId'],master_profile=state['interactionProfile'],manifest=manifest,document_path=path,edition=edition)
             if doc_fields['Doc ID'] in identifiers:raise ValueError('duplicate document identity')
             identifiers.add(doc_fields['Doc ID'])
             pending.extend(kind+': '+item for item in items)
         if (root/'local_extension_manifest.json').exists():
-            check_extension_manifest(read(root/'local_extension_manifest.json'),base/'local_extension_manifest.schema.json')
+            check_extension_manifest(read(root/'local_extension_manifest.json'),base/'local_extension_manifest.schema.json',edition=edition)
             if 'local_extension_manifest.json' not in master_refs:raise ValueError('extension manifest is not referenced')
         elif 'local_extension_manifest.json' in master_refs:raise ValueError('referenced extension manifest missing')
         upstream=root/'tooling/das/suite'
@@ -861,6 +991,8 @@ def verify(root, scope='scaffold'):
             schema_check(load(upstream/name),upstream/'schemas/das-standard'/SCHEMAS[name])
         original=load(upstream/'suite_version_closure.json');derived=load(root/'tooling/das/suite_version_closure.json');lock=load(root/'tooling_lock.json')
         schema_check(derived,base/'suite_version_closure.schema.json');schema_check(lock,base/'tooling_lock.schema.json')
+        if any(value.get(key)!=edition for value in (original,derived) for key in ('standardVersion','standardManifestVersion')):
+            raise ValueError('Suite closure edition differs from scaffold')
         check_runtime_selection(root,state)
         toolchain=check_toolchain(lock['toolchain'])
         pending.extend(toolchain['problems'])
@@ -889,9 +1021,10 @@ def verify(root, scope='scaffold'):
         else: pending.append('runtime: not installed')
         if scope=='full':
             if pending:raise ValueError('full verification requires completed documents, matching toolchain and installed runtime')
-            if 'ui_spec' in docs:
-                run_frontend(root)
-                checks.append(dict(name='product-frontend-command',status='passed',command='scripts/verify-frontend'))
+            product_result=run_product_checks(root,verification_plan,has_ui='ui_spec' in docs)
+            checks.extend(product_result['checks'])
+            if not product_result['ok']:
+                raise ValueError('; '.join(item['problem'] for item in checks if item.get('problem')))
             with runtime_guard(root) as guard:
                 result=subprocess.run([str(_installed(root)),'verify','--profile','dev'],cwd=root,capture_output=True,text=True,check=False,pass_fds=(guard,))
             if result.returncode:
@@ -900,17 +1033,376 @@ def verify(root, scope='scaffold'):
             checks.append(dict(name='native-core',status='passed',policyMetadataOnly=True))
     except (ValueError,OSError,KeyError,TypeError,subprocess.SubprocessError,yaml.YAMLError) as exc:problems.append(str(exc))
     return dict(ok=not problems,scope=scope,problems=problems,pendingItems=pending,checks=checks,toolchain=toolchain,
-                qualification=False,coverage='scaffold structure'+(' and existing native core checks' if scope=='full' else ''))
+                qualification=False,coverage='scaffold structure'+(', selected product tests and existing native core checks' if scope=='full' else ''))
 
 
-def run_frontend(root):
-    command=local(root,'scripts/verify-frontend')
-    read(command)
-    if not os.access(command,os.X_OK):raise ValueError('product frontend command is not executable')
-    result=subprocess.run([str(command)],cwd=root,capture_output=True,text=True,timeout=300,check=False)
-    if result.returncode:
-        detail='\n'.join(part.strip() for part in (result.stdout,result.stderr) if part.strip())
-        raise ValueError(f'product frontend checks failed (exit {result.returncode}): '+detail)
+def bounded_input(path, limit):
+    """Read finite, regular local input without interpreting links or remote refs."""
+    path=Path(path)
+    if path.is_symlink() or not path.is_file():raise ValueError('regular input file required: '+path.name)
+    with path.open('rb') as stream:data=stream.read(limit+1)
+    if len(data)>limit:raise ValueError(f'{path.name} exceeds input size limit ({limit} bytes)')
+    return data
+
+
+def _feature_scenarios(text):
+    """Read the finite Appendix J comment convention, scoped to one scenario."""
+    fields = {}
+    fence = None
+    for raw in text.splitlines():
+        line = raw.strip()
+        if fence:
+            if line == fence:
+                fence = None
+            continue
+        if line.startswith(('"""', '```')):
+            fence = line[:3]
+            continue
+        item = re.fullmatch(r'#\s*(?:-\s*)?(Workflows|Requirements|Contracts|Gate):\s*(.*)', line)
+        if item:
+            values = [v.strip() for v in item[2].split(',')]
+            if item[1] in fields or not all(values):
+                fields[item[1]] = []
+            else:
+                fields[item[1]] = values
+        elif line.startswith(('Scenario:', 'Scenario Outline:', 'Scenario Template:', 'Example:')):
+            title = line.partition(':')[2].strip().split()
+            if title:
+                yield title[0], fields
+            fields = {}
+        elif line and not line.startswith(('#', '@')):
+            fields = {}
+
+
+def scenario_relations(root):
+    """Resolve declared Appendix C links against current master and feature bytes."""
+    master = local(root, 'docs/master_doc.md')
+    if not master.exists():
+        return []
+    raw = bounded_input(master, PRODUCT_REPORT_LIMIT)
+    master_pin = digest(raw)
+    workflows, requirements, links, duplicates = set(), set(), [], set()
+    owner, indent = None, 0
+    for line in document_prose(raw.decode('utf-8')).splitlines():
+        workflow = re.match(r'^#{1,6}\s+Workflow\s+(W\d+)\b', line)
+        requirement = re.match(r'^\s*[-*]\s+\*\*(FR-\d+)\*\*\s*:', line)
+        sibling = re.match(r'^\s*[-*]\s+', line) and len(line) - len(line.lstrip()) <= indent
+        if line.lstrip().startswith('#') or sibling:
+            owner = None
+        if workflow or requirement:
+            key = (workflow or requirement)[1]
+            ids = workflows if workflow else requirements
+            if key in ids:
+                duplicates.add(key)
+            ids.add(key)
+            if requirement:
+                owner = key
+                indent = len(line) - len(line.lstrip())
+        declaration = re.match(r'^\s*[-*]\s+\*\*BDD scenarios?\*\*(?: \(recommended\))?\s*:\s*(.*)', line)
+        if not declaration or '.feature' not in declaration[1]:
+            continue
+        link = re.fullmatch(r'`(SCN-\d+|W\d+\.S\d+)`\s*(?:→|->)\s*`([^`]+)`(?: \(see Appendix J\))?', declaration[1].strip())
+        if not link or not owner:
+            raise ValueError('invalid BDD scenario declaration or missing parent FR: ' + line.strip())
+        links.append((owner, link[1], link[2]))
+    if links and duplicates:
+        raise ValueError('ambiguous Master declaration: ' + ', '.join(sorted(duplicates)))
+    features, relations = {}, {}
+    for owner, scenario, target in links:
+        path, marker, fragment = target.partition('#')
+        if marker and fragment != scenario:
+            raise ValueError('scenario fragment differs from ' + scenario + ': ' + target)
+        if not path.endswith('.feature'):
+            raise ValueError('expected a local .feature reference: ' + target)
+        if path not in features:
+            data = bounded_input(local(root, path), PRODUCT_PLAN_LIMIT)
+            features[path] = digest(data), list(_feature_scenarios(data.decode('utf-8')))
+        pin, entries = features[path]
+        selected = [fields for key, fields in entries if key == scenario]
+        if len(selected) != 1:
+            raise ValueError('scenario missing or ambiguous: ' + scenario + ' in ' + path)
+        fields = selected[0]
+        for field in ('Workflows', 'Requirements', 'Contracts', 'Gate'):
+            if not fields.get(field):
+                raise ValueError(scenario + ': missing ' + field)
+        if not set(fields['Workflows']) <= workflows or not set(fields['Requirements']) <= requirements:
+            raise ValueError(scenario + ': unresolved workflow or requirement in Master')
+        if owner not in fields['Requirements'] or (scenario.startswith('W') and scenario.split('.')[0] not in fields['Workflows']):
+            raise ValueError(scenario + ': inconsistent workflow or parent requirement')
+        relation = dict(scenario=scenario, path=path, workflows=fields['Workflows'],
+                        requirements=fields['Requirements'], contracts=fields['Contracts'],
+                        gates=fields['Gate'], featureDigest=pin, masterDigest=master_pin)
+        if relations.setdefault(scenario, relation) != relation:
+            raise ValueError('conflicting scenario targets: ' + scenario)
+    return list(relations.values())
+
+
+def selected_scenario_cases(text):
+    """Read explicit prose rows outside examples, leaving v1 JSON unchanged."""
+    selected = []
+    for line in document_prose(text).splitlines():
+        if not re.match(r'^\s*-\s+BDD case\b', line):
+            continue
+        match = re.fullmatch(r'\s*-\s+BDD case:\s*`([^`]+)`\s*(?:→|->)\s*`([^`]+)`\s*', line)
+        if not match:
+            raise ValueError('malformed BDD case selection')
+        selected.append(match.groups())
+    if len(set(selected)) != len(selected):
+        raise ValueError('duplicate BDD case selection')
+    return selected
+
+
+def scenario_selection(root, text, checks):
+    selected = selected_scenario_cases(text)
+    if not selected:
+        return []
+    relations = {entry['scenario']: entry for entry in scenario_relations(root)}
+    required = {case: check['id'] for check in checks for case in check['requiredTests']}
+    bindings = []
+    for scenario, case in selected:
+        if scenario not in relations:
+            raise ValueError('unresolved BDD scenario: ' + scenario)
+        relation = relations[scenario]
+        gates = {re.sub(r'\s+\([^()]*\)$', '', gate) for gate in relation['gates']}
+        if case not in required or required[case] not in gates:
+            raise ValueError(f'{scenario}: required testcase or gate mismatch: {case}')
+        bindings.append(dict(**relation, case=case, check=required[case]))
+    return bindings
+
+
+def _scenario_results(bindings, record):
+    observed = {case['id']: case['status'] for case in record.get('testcases', [])}
+    return [dict(**item, execution=observed.get(item['case'], 'not_run'), acceptance='not_evaluated')
+            for item in bindings if item['check'] == record['id']]
+
+
+def load_product_check_plan(root, verification_plan, *, has_ui=False):
+    if not verification_plan:
+        raise ValueError('full product verification requires --verification-plan openspec/changes/<change-id>/verification_plan.md')
+    path=local(root,verification_plan)
+    relative=path.relative_to(root)
+    if relative.parts[:2]!=('openspec','changes') or len(relative.parts)<4 or relative.name!='verification_plan.md':
+        raise ValueError('select an OpenSpec change verification_plan.md inside openspec/changes')
+    raw=bounded_input(path,PRODUCT_PLAN_LIMIT)
+    text=raw.decode('utf-8')
+    blocks=[]
+    document_prose(text, product_blocks=blocks)
+    if len(blocks)!=1:raise ValueError('verification plan requires exactly one complete das-product-checks JSON block')
+    plan=json.loads(blocks[0],object_pairs_hook=_pairs)
+    if not isinstance(plan,dict) or set(plan)!={'schemaVersion','checks'} or type(plan['schemaVersion']) is not int or plan['schemaVersion']!=1:
+        raise ValueError('das-product-checks requires schemaVersion 1 and checks only')
+    checks=plan['checks']
+    if not isinstance(checks,list) or not 1<=len(checks)<=PRODUCT_CHECK_LIMIT:
+        raise ValueError('das-product-checks requires a non-empty finite checks list')
+    ids=set();commands=set();required=set()
+    for check in checks:
+        if not isinstance(check,dict) or set(check)!={'id','area','command','requiredTests'}:
+            raise ValueError('product check requires id, area, command and requiredTests only')
+        for field in ('id','area'):
+            if not isinstance(check[field],str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}',check[field]):
+                raise ValueError('product check '+field+' must be a non-empty identifier')
+        command=local(root,check['command'])
+        check['command']=command.relative_to(root).as_posix()
+        read(command)
+        if not os.access(command,os.X_OK):raise ValueError('product check command is not executable: '+check['command'])
+        if check['id'] in ids or check['command'] in commands:raise ValueError('duplicate product check id or command')
+        ids.add(check['id']);commands.add(check['command'])
+        cases=check['requiredTests']
+        if not isinstance(cases,list) or not 1<=len(cases)<=PRODUCT_CASE_LIMIT:
+            raise ValueError('product check requires non-empty requiredTests')
+        for case in cases:
+            if not isinstance(case,str) or len(case)>2048 or '::' not in case or not all(part.strip() for part in case.split('::',1)):
+                raise ValueError('requiredTests entries must be classname::name identifiers')
+            if case in required:raise ValueError('duplicate required testcase: '+case)
+            required.add(case)
+        if (check['area']=='frontend')!=(check['command']=='scripts/verify-frontend'):
+            raise ValueError('frontend checks must execute scripts/verify-frontend')
+    if has_ui and not any(check['area']=='frontend' for check in checks):
+        raise ValueError('UI and mixed products require a selected frontend check executing scripts/verify-frontend')
+    return dict(path=relative.as_posix(), digest=digest(raw), checks=checks,
+                scenarios=scenario_selection(root, text, checks))
+
+
+def read_product_test_report(path, required_tests):
+    """Read actual JUnit testcase nodes; aggregate counts cannot establish a pass."""
+    raw=bounded_input(path,PRODUCT_REPORT_LIMIT)
+    text=raw.decode('utf-8-sig')
+    if '\x00' in text or re.search(r'<!\s*(?:DOCTYPE|ENTITY)\b',text,re.I) or re.search(r'<\?(?!xml(?:\s|\?>))',text,re.I):
+        raise ValueError('JUnit DTD, entity declarations and processing instructions are forbidden')
+    document=ET.fromstring(text)
+    tag=lambda element:element.tag.rsplit('}',1)[-1]
+    if tag(document) not in ('testsuites','testsuite'):raise ValueError('JUnit root must be testsuites or testsuite')
+    parents={child:parent for parent in document.iter() for child in parent}
+    nodes=[]
+    for element in document.iter():
+        if element.tag.startswith('{http://www.w3.org/2001/XInclude}') or any(
+                key.rsplit('}',1)[-1] in {'href','src','schemaLocation','noNamespaceSchemaLocation','systemId'} for key in element.attrib):
+            raise ValueError('JUnit external references are forbidden')
+        if tag(element)=='testcase':
+            parent=parents.get(element)
+            if parent is None or tag(parent)!='testsuite':raise ValueError('JUnit testcase is outside a testsuite')
+            while parent is not None:
+                if tag(parent) not in {'testsuite','testsuites'}:raise ValueError('JUnit testcase is nested inside metadata')
+                parent=parents.get(parent)
+            nodes.append(element)
+    if not nodes:raise ValueError('JUnit report contains zero testcase nodes')
+    if len(nodes)>PRODUCT_CASE_LIMIT:raise ValueError('JUnit report exceeds testcase limit')
+    cases=[];seen=set();problems=[]
+    for node in nodes:
+        classname=node.get('classname','');name=node.get('name','')
+        if not classname.strip() or not name.strip():raise ValueError('JUnit testcase requires classname and name')
+        identifier=classname+'::'+name
+        if identifier in seen:problems.append('duplicate testcase: '+identifier)
+        seen.add(identifier)
+        outcomes={tag(child) for child in node if tag(child) in {'failure','error','skipped'}}
+        if len(outcomes)>1:problems.append('conflicting testcase outcomes: '+identifier)
+        status='error' if 'error' in outcomes else 'failed' if 'failure' in outcomes else 'skipped' if 'skipped' in outcomes else 'passed'
+        if any(tag(child) in {'flakyFailure', 'flakyError', 'rerunFailure', 'rerunError'} for child in node):
+            problems.append('JUnit contains failed attempt: ' + identifier)
+            status = 'failed'
+        for attribute in ('status','result'):
+            if attribute not in node.attrib:continue
+            declared=re.sub(r'[\s_-]','',node.attrib[attribute].lower())
+            if declared in {'notrun','notexecuted','suppressed','disabled','ignored','pending','cancelled','skipped'}:
+                status='not_run';problems.append('testcase explicitly not executed: '+identifier)
+            elif declared in {'failed','failure','error','timeout','aborted'}:
+                status='error' if declared=='error' else 'failed';problems.append('testcase declares failure or error: '+identifier)
+            elif declared not in {'run','passed','pass','success','successful','completed','complete','ok'}:
+                problems.append('unsupported testcase '+attribute+': '+identifier)
+        cases.append(dict(id=identifier,status=status))
+    executed=[case['id'] for case in cases if case['status'] not in {'skipped','not_run'}]
+    if not executed:problems.append('JUnit report contains zero executed testcases')
+    for required in required_tests:
+        selected=[case for case in cases if case['id']==required]
+        if not selected:problems.append('required testcase missing: '+required)
+        elif any(case['status'] in {'skipped','not_run'} for case in selected):problems.append('required testcase skipped: '+required)
+    if any(tag(node) in {'failure','error'} for node in document.iter()):problems.append('JUnit report contains failures or errors')
+    # Reject contradictory totals when provided, including forged all-green totals.
+    for suite in document.iter():
+        if tag(suite) not in {'testsuite','testsuites'}:continue
+        members=[node for node in suite.iter() if tag(node)=='testcase']
+        observed={'tests':len(members)}
+        for outcome,attribute in [('failure','failures'),('error','errors'),('skipped','skipped')]:
+            observed[attribute]=sum(any(tag(child)==outcome for child in node) for node in members)
+        for key,count in observed.items():
+            if key in suite.attrib and (not re.fullmatch(r'[0-9]+',suite.attrib[key]) or int(suite.attrib[key])!=count):
+                problems.append('JUnit '+key+' count differs from testcase nodes')
+    return dict(reportDigest=digest(raw),testcases=cases,executedCaseIds=executed,problems=problems)
+
+
+def product_source_facts(root):
+    # HEAD identifies clean files. Hash the actual bytes behind each changed
+    # path as well: status alone cannot distinguish two edits to a dirty file.
+    status = subprocess.check_output(
+        ['git', 'status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all'],
+        cwd=root, timeout=30)
+    changes = hashlib.sha256(status)
+    for entry in status.split(b'\0'):
+        if not entry:
+            continue
+        path = local(root, os.fsdecode(entry[3:]))
+        if path.is_file():
+            with path.open('rb') as stream:
+                content = hashlib.sha256()
+                for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+                    content.update(chunk)
+                changes.update(content.digest())
+    return dict(sourceRevision=git(root,'rev-parse','HEAD'), sourceDirty=bool(status),
+                sourceChangesDigest='sha256:' + changes.hexdigest())
+
+
+def _run_product_check(root, check, plan, seen_cases):
+    # Existing .cadence/out exclusion is part of generated products. Never add
+    # evidence to source or silently change a consumer's ignore policy here.
+    try:git(root,'check-ignore','--no-index','-q','.cadence/out/product-checks/probe')
+    except ValueError as exc:raise ValueError('.cadence/out/product-checks must be ignored by Git') from exc
+    base=local(root,'.cadence/out/product-checks');base.mkdir(parents=True,exist_ok=True)
+    directory=Path(tempfile.mkdtemp(prefix=check['id']+'-',dir=base))
+    relative=directory.relative_to(root).as_posix()
+    record=dict(name='product-'+check['id']+'-command',id=check['id'],area=check['area'],
+                status='failed',command=check['command'],requiredTests=check['requiredTests'],
+                verificationPlan=plan['path'],planDigest=plan['digest'],qualification=False,
+                outputDirectory=relative,reportPath=relative+'/junit.xml',stdoutPath=relative+'/stdout.log',
+                stderrPath=relative+'/stderr.log',receiptPath=relative+'/result.json',
+                startedAt=datetime.now(timezone.utc).isoformat(),exitCode=None)
+    try:
+        record.update(product_source_facts(root))
+        if digest(bounded_input(local(root,plan['path']),PRODUCT_PLAN_LIMIT))!=plan['digest']:
+            raise ValueError('selected verification plan changed before execution')
+        command=local(root,check['command']);record['commandDigest']=digest(read(command))
+        environment=os.environ.copy();environment['DAS_TEST_REPORT']=str(directory/'junit.xml')
+        with (directory/'stdout.log').open('wb') as stdout,(directory/'stderr.log').open('wb') as stderr:
+            result=subprocess.run([str(command)],cwd=root,env=environment,stdout=stdout,stderr=stderr,timeout=300,check=False)
+        record['exitCode']=result.returncode
+        problems=[]
+        if result.returncode:
+            parts=[]
+            for name in ('stdout.log','stderr.log'):
+                with (directory/name).open('rb') as stream:parts.append(stream.read(8192).decode('utf-8',errors='replace').strip())
+            label='product frontend checks failed' if check['area']=='frontend' else 'product '+check['id']+' checks failed'
+            problems.append(f'{label} (exit {result.returncode}): '+'\n'.join(part for part in parts if part))
+        try:
+            report=read_product_test_report(local(root,record['reportPath']),check['requiredTests'])
+            problems.extend(report.pop('problems'));record.update(report)
+        except (ValueError,OSError,TypeError,ET.ParseError) as exc:problems.append(str(exc))
+        repeated=seen_cases & set(record.get('executedCaseIds',[]))
+        if repeated:problems.append('duplicate executed testcase across checks: '+', '.join(sorted(repeated)))
+        if problems:raise ValueError('; '.join(problems))
+        if digest(bounded_input(local(root,plan['path']),PRODUCT_PLAN_LIMIT))!=plan['digest']:
+            raise ValueError('selected verification plan changed during execution')
+        record['status']='passed'
+    except (ValueError,OSError,TypeError,subprocess.SubprocessError,ET.ParseError) as exc:
+        record['problem']=str(exc)
+    finally:
+        try:
+            record['sourceAfter']=product_source_facts(root)
+            if plan['scenarios']:
+                current = load_product_check_plan(root, plan['path'])
+                if current['scenarios'] != plan['scenarios']:
+                    raise ValueError('scenario sources changed during product check')
+            if record.get('sourceRevision')!=record['sourceAfter']['sourceRevision']:
+                raise ValueError('source HEAD changed during product check')
+            if 'commandDigest' in record and digest(read(local(root,check['command'])))!=record['commandDigest']:
+                raise ValueError('product check command changed during execution')
+            if digest(bounded_input(local(root,plan['path']),PRODUCT_PLAN_LIMIT))!=plan['digest']:
+                raise ValueError('selected verification plan changed during execution')
+            if record.get('sourceChangesDigest') != record['sourceAfter']['sourceChangesDigest']:
+                raise ValueError('source inputs changed during product check')
+        except (ValueError,OSError,subprocess.SubprocessError) as exc:
+            record['status']='failed';record['problem']='; '.join(part for part in (record.get('problem'),str(exc)) if part)
+        record['finishedAt']=datetime.now(timezone.utc).isoformat()
+        # A failed command may still have produced useful report bytes. Retain
+        # their digest without treating them as a passing test result.
+        if 'reportDigest' not in record:
+            try:record['reportDigest']=digest(bounded_input(local(root,record['reportPath']),PRODUCT_REPORT_LIMIT))
+            except (ValueError,OSError):pass
+        record['scenarios'] = _scenario_results(plan['scenarios'], record)
+        write_json(local(root,record['receiptPath']),record)
+    return record
+
+
+def run_product_checks(root, verification_plan, *, has_ui=False):
+    root=Path(root).resolve();plan=load_product_check_plan(root,verification_plan,has_ui=has_ui)
+    results=[];seen=set()
+    for check in plan['checks']:
+        if results and results[-1]['status']!='passed':
+            results.append(dict(name='product-'+check['id']+'-command',id=check['id'],area=check['area'],
+                                status='not_run',command=check['command'],qualification=False))
+            results[-1]['scenarios'] = _scenario_results(plan['scenarios'], results[-1])
+            continue
+        result=_run_product_check(root,check,plan,seen);results.append(result)
+        seen.update(result.get('executedCaseIds',[]))
+    return dict(ok=all(item['status']=='passed' for item in results),checks=results,
+                verificationPlan=plan['path'],planDigest=plan['digest'],qualification=False)
+
+
+def run_frontend(root, verification_plan=None):
+    """Legacy entry: an exit code alone cannot establish a frontend pass."""
+    root=Path(root).resolve();plan=load_product_check_plan(root,verification_plan,has_ui=True)
+    check=next(check for check in plan['checks'] if check['area']=='frontend')
+    result=_run_product_check(root,check,plan,set())
+    if result['status']!='passed':raise ValueError(result['problem'])
+    return result
 
 
 def check_runtime_selection(root,state):
@@ -1031,6 +1523,7 @@ def _install_locked(root, suite, force=False):
 def main(argv=None):
     parser=argparse.ArgumentParser();parser.add_argument('action',choices=['verify','install','run']);parser.add_argument('--repo-root',required=True)
     parser.add_argument('--scope',choices=['scaffold','full'],default='full');parser.add_argument('--from-suite');parser.add_argument('--force',action='store_true');parser.add_argument('--tier',choices=['oss'],default='oss')
+    parser.add_argument('--verification-plan',help='Selected openspec/changes/<change-id>/verification_plan.md containing product checks and required JUnit cases')
     args,rest=parser.parse_known_args(argv);root=Path(args.repo_root).resolve()
     try:
         if args.action=='run':return run_native(root,rest[1:] if rest[:1]==['--'] else rest)
@@ -1038,7 +1531,7 @@ def main(argv=None):
         if args.action=='install':
             if not args.from_suite:raise ValueError('install requires the selected --from-suite workspace')
             print(json.dumps(install(root,args.from_suite,args.force),indent=2));return 0
-        result=verify(root,args.scope);print(json.dumps(result,indent=2));return 0 if result['ok'] else 1
+        result=verify(root,args.scope,verification_plan=args.verification_plan);print(json.dumps(result,indent=2));return 0 if result['ok'] else 1
     except (ValueError,OSError,KeyError,TypeError,PublicationRecoveryRequired,subprocess.SubprocessError) as exc:
         print('DAS scaffold: '+str(exc),file=sys.stderr);return 2
 

@@ -21,8 +21,23 @@ Anything else is drift.
 
 Enforcement
 
-- `./scripts/verify` fails on stray `tasks.md` or legacy delta folders.
-- `dasops doctor` performs additional sanity checks.
+- Standard 1.4 products use the legacy template verifier: `./scripts/verify`
+  checks for stray `tasks.md` and legacy delta folders. Its scaffold scope
+  checks repository structure; full scope additionally requires the installed,
+  fixed Cadence runtime and valid native configuration.
+- Standard 1.5 products use the selected Beta1 or Beta2 scaffold verifier.
+  `./scripts/verify --scope scaffold` checks selected document, schema and
+  source identities and reports runtime readiness. It does not scan for stray
+  task plans or legacy delta folders; those path rules still require review.
+- For Standard 1.5, full scope also requires completed inputs and an explicit
+  `--verification-plan openspec/changes/<change-id>/verification_plan.md` with
+  nonempty product checks. It runs the selected product scripts and checks
+  their JUnit reports, alongside the fixed runtime. UI projects must select
+  real frontend tests; a generated stub or an empty successful command does
+  not pass. These local results do not confer release qualification.
+- `dasops doctor` checks the corresponding product generation. For Standard
+  1.5 it uses scaffold scope and reports pending work; it does not execute full
+  product tests or add the legacy path scan.
 
 Principle 2. External memory is mandatory
 

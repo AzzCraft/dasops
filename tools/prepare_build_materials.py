@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Acquire only the reviewed Linux inputs for the fixed 1.2.0-beta.1 builder.
+"""Acquire only the reviewed Linux inputs for the fixed Beta1/Beta2 builder.
 
 Run from the default-branch control workflow. This does not execute candidate
 code, create signatures, or publish releases. The dasops copy is identical.

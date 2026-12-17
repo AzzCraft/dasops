@@ -251,14 +251,14 @@ def create_product_repo(
     change_empty: bool = False,
     runtime_commit: str | None = None,
 ) -> Path:
-    if standard_release == "1.5.0-beta.1":
+    if standard_release in ("1.5.0-beta.1", "1.5.0-beta.2"):
         if runtime_commit is not None:
             raise ValueError("Standard 1.5 selects its runtime commit from Suite")
         from .scaffold_v15 import create
         return create(factory_root=factory_root, dest_dir=dest_dir, master_doc_path=master_doc_path,
                       ui_spec_path=ui_spec_path, from_suite=from_suite, headless_note_path=headless_note_path,
                       context_pack_path=context_pack_path, extension_manifest_path=extension_manifest_path,
-                      change_id=change_id, intent=intent, init_git=init_git, overwrite=overwrite, change_empty=change_empty)
+                      change_id=change_id, intent=intent, init_git=init_git, overwrite=overwrite, change_empty=change_empty, edition=standard_release)
     if standard_release != "1.4.0":
         raise ValueError("Unsupported Standard release: " + standard_release)
     if any(value is not None for value in (from_suite, headless_note_path, context_pack_path, extension_manifest_path)):

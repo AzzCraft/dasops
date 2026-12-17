@@ -47,15 +47,16 @@ This physical isolation prevents AI agents from accidentally running/modifying t
     default_dest = str(Path.home() / "projects" / "my-product")
     dest = st.text_input("Product repo output directory", value=default_dest)
 
-    standard_release = st.selectbox("DAS Standard release", ["1.4.0", "1.5.0-beta.1"])
-    selected_suite = st.text_input("Fixed synced Suite workspace (required for 1.5)", value="") if standard_release == "1.5.0-beta.1" else ""
+    standard_release = st.selectbox("DAS Standard release", ["1.4.0", "1.5.0-beta.1", "1.5.0-beta.2"])
+    is_v15 = standard_release in ("1.5.0-beta.1", "1.5.0-beta.2")
+    selected_suite = st.text_input("Fixed synced Suite workspace (required for 1.5)", value="") if is_v15 else ""
     st.subheader("Input documents")
     master_file = st.file_uploader("Master Doc (master_doc.md)", type=["md", "markdown"])
     ui_file = st.file_uploader("UI Spec (ui_spec.md)", type=["md", "markdown"])
 
-    headless_file = st.file_uploader("Headless Surface Note (when applicable)", type=["md", "markdown"]) if standard_release == "1.5.0-beta.1" else None
-    context_file = st.file_uploader("Context Pack (L2)", type=["md", "markdown"]) if standard_release == "1.5.0-beta.1" else None
-    extension_file = st.file_uploader("Local extensions (only real declarations)", type=["json"]) if standard_release == "1.5.0-beta.1" else None
+    headless_file = st.file_uploader("Headless Surface Note (when applicable)", type=["md", "markdown"]) if is_v15 else None
+    context_file = st.file_uploader("Context Pack (L2)", type=["md", "markdown"]) if is_v15 else None
+    extension_file = st.file_uploader("Local extensions (only real declarations)", type=["json"]) if is_v15 else None
     st.caption("The Master document declares interaction and conformance profiles; missing UI input does not imply headless.")
     st.subheader("Optional: create an initial change folder")
     change_id = st.text_input("Initial change id", value="initial")
@@ -104,7 +105,7 @@ This physical isolation prevents AI agents from accidentally running/modifying t
             st.error("Standard 1.4 requires ui_spec.md.")
             return
 
-        if standard_release == "1.5.0-beta.1" and not selected_suite.strip():
+        if is_v15 and not selected_suite.strip():
             st.error("Select a fixed synced Suite workspace for Standard 1.5.")
             return
         dest_path = Path(dest).expanduser().absolute()
@@ -123,7 +124,7 @@ This physical isolation prevents AI agents from accidentally running/modifying t
                     commit=cadence_commit.strip() if cadence_commit is not None else None,
                     standard_release=standard_release,
                     tier=cadence_tier,
-                    from_suite=selected_suite.strip() if standard_release == "1.5.0-beta.1" else (cadence_suite_path.strip() if cadence_source_mode == "From DAS Suite" else None),
+                    from_suite=selected_suite.strip() if is_v15 else (cadence_suite_path.strip() if cadence_source_mode == "From DAS Suite" else None),
                     git_base=cadence_git_base.strip() if standard_release == "1.4.0" and cadence_source_mode == "Clone from Git base" else None,
                     org=(cadence_org.strip() or None) if standard_release == "1.4.0" and cadence_source_mode == "Clone from Git base" else None,
                     use_ssh=cadence_ssh if standard_release == "1.4.0" and cadence_source_mode == "Clone from Git base" else False,
@@ -145,7 +146,7 @@ This physical isolation prevents AI agents from accidentally running/modifying t
                 master_doc_path=master_path,
                 ui_spec_path=ui_path,
                 standard_release=standard_release,
-                from_suite=Path(selected_suite) if selected_suite else None,
+                from_suite=Path(selected_suite.strip()) if selected_suite else None,
                 headless_note_path=headless_path,
                 context_pack_path=context_path,
                 extension_manifest_path=extension_path,
@@ -156,7 +157,7 @@ This physical isolation prevents AI agents from accidentally running/modifying t
                 change_empty=change_empty,
             )
             st.success(f"Created product repo: {out}")
-            if standard_release == "1.5.0-beta.1":
+            if is_v15:
                 from dasops.scaffold_v15 import verify
                 st.json(verify(out, scope="scaffold"))
             if vendor_cmd is not None:
@@ -175,9 +176,10 @@ This physical isolation prevents AI agents from accidentally running/modifying t
                 "- Health check: `dasops doctor`\n"
                 "- Start a task: `dasops start-task --change-id <change-id> --task-id <id>`\n"
                 "- Claim ready: `dasops claim-ready --change-id <change-id>`\n"
-                + ("- Check structure: `scripts/verify --scope scaffold`; complete documents and install the fixed runtime before `scripts/verify`\n"
+                + ("- Check structure: `scripts/verify --scope scaffold`; complete documents and install the fixed runtime before full verification\n"
+                   "- Run selected product tests: `scripts/verify --verification-plan openspec/changes/<change-id>/verification_plan.md`; use nonempty checks and actual JUnit reports\n"
                    "- UI projects must implement `scripts/verify-frontend`; the generated stub fails until real product tests are supplied\n"
-                   if standard_release == "1.5.0-beta.1" else
+                   if is_v15 else
                    "- Check structure: `scripts/verify --scope scaffold`; full verify requires pinned Cadence installation and valid native configuration\n"
                    "- Verify sub-systems: `scripts/verify-backend`, `scripts/verify-frontend`\n"
                    "- Frontend gate checks matrix structure and evidence-file presence; visual comparison requires your product's actual UI tests\n")

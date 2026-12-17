@@ -1,7 +1,7 @@
 # dasops Factory
 
-The current source candidate is **1.2.0-beta.1** (Python package version
-`1.2.0b1`), with reference support for DAS Standard 1.5.0-beta.1. It retains the
+The current source candidate is **1.2.0-beta.2** (Python package version
+`1.2.0b2`), with explicit DAS Standard 1.5.0-beta.2 and historical Beta1 readers. It retains the
 factory workflows below and adds controlled Standard adoption, authenticated
 governed operations and evidence-bound completion references. See
 [`dasops/protected/candidates/README.md`](dasops/protected/candidates/README.md)
@@ -118,10 +118,25 @@ python3 -m pip install -r "$FACTORY_ROOT/requirements-gui.txt"
 python3 -m streamlit run "$FACTORY_ROOT/gui/app.py"
 ```
 
-For 1.5 in the GUI, select `1.5.0-beta.1` and enter the same `SUITE_ROOT` as the
-fixed synced workspace. GUI dependencies do not replace the DASOps installation.
+For Beta2 in the GUI, explicitly select `1.5.0-beta.2` and enter the same fixed,
+synced `SUITE_ROOT` used by the CLI. Both 1.5 selections use the same creation,
+document-profile checks, scaffold verification and pinned installation path.
+Select `1.5.0-beta.1` only with matching fixed Beta1 Standard inputs; selecting
+it does not relabel a Beta2 Suite. `1.4.0` retains the legacy path. GUI
+dependencies do not replace the DASOps installation. Full product verification
+still requires an explicit verification plan and actual product test reports.
 
 ---
+
+### Read the results of a product check
+
+`dasops status --id <change-id>` shows document readiness and the last recorded
+attempt per check for that verification plan path and digest. Follow the printed
+`.cadence/out/product-checks/<attempt>/result.json` path for the command,
+source revision, local changes digest, executed cases, scenario results and
+report. These local records are history. Re-run the selected checks after a
+source edit. Missing results stay unknown. Business acceptance requires separate
+evidence and remains `not_evaluated` in these receipts.
 
 ## Multi-worker essentials
 
@@ -204,10 +219,17 @@ Quickstart above, including installing its selected DASOps in the active venv.
 Use that same fixed `SUITE_ROOT` and actual 1.5 input documents:
 
 ```bash
-python3 -m dasops create --standard-release 1.5.0-beta.1 \
+python3 -m dasops create --standard-release 1.5.0-beta.2 \
   --from-suite "$SUITE_ROOT" --dest /path/to/new-product \
   --master-doc /path/to/master.md --headless-note /path/to/headless.md
 ```
+
+The CLI explicitly supports Beta1 and Beta2. Select `1.5.0-beta.1` only with
+matching fixed Beta1 Standard inputs; existing projects keep their recorded
+edition. A mixed Suite, document, mirror or project state is rejected. The
+generated task table retains its existing six-column format. Game documents
+ship with the selected Standard; file availability does not adopt Game rules
+or execute game behavior checks for this headless scaffold.
 
 The Master document declares the interaction and conformance profiles. Supply
 `--ui-spec` for UI surfaces, `--context-pack` for L2, and

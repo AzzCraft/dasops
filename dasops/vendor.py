@@ -26,7 +26,7 @@ def build_install_cadence_command(
     if standard_release == "1.4.0":
         if not commit or not re.fullmatch(r"[0-9a-f]{40}", commit):
             raise ValueError("Legacy installation requires an explicit full Cadence commit")
-    elif standard_release != "1.5.0-beta.1" or commit:
+    elif standard_release not in ("1.5.0-beta.1", "1.5.0-beta.2") or commit:
         raise ValueError("Unsupported edition or redundant commit; 1.5 uses the selected Suite pin")
     if from_suite:
         suite = Path(from_suite).expanduser().resolve()
@@ -96,11 +96,14 @@ def enforce_vendor_lock(repo_root: str | Path) -> list[str]:
         vendor_lock = load_vendor_lock(lock_path)
     except (OSError, ValueError, TypeError) as exc:
         return [f"Invalid tooling_lock.json: {exc}"]
-    if vendor_lock.get("standardManifestVersion") == "1.5.0-beta.1":
+    if vendor_lock.get("standardManifestVersion") in ("1.5.0-beta.1", "1.5.0-beta.2"):
         from .scaffold_v15 import STATE, installed as check_installed, load
         try:
             root = Path(repo_root).resolve()
-            selected_runtime = load(root / STATE)["selectedSources"]["runtime"]
+            state = load(root / STATE)
+            if state.get("standardRelease") != vendor_lock["standardManifestVersion"]:
+                return ["tooling_lock.json edition differs from selected scaffold"]
+            selected_runtime = state["selectedSources"]["runtime"]
             if vendor_lock.get("verifyRuntime") != selected_runtime:
                 return ["tooling_lock.json verifyRuntime differs from selected Suite runtime"]
             check_installed(root)

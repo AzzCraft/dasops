@@ -131,9 +131,9 @@ class TestV15ScaffoldInputs(unittest.TestCase):
         for value in ('<commands and evidence>', '- <commands and evidence>', '1. **<commands and evidence>**',
                       '- [ ] `<commands and evidence>`'):
             with self.subTest(value=value), self.assertRaisesRegex(ValueError, 'Verification'):
-                document_check('headless_surface_note', (control+value+'\n').encode(), authors)
+                document_check('headless_surface_note', (control+value+'\n').encode(), authors, edition='1.5.0-beta.1')
         literal = 'Use <Type> literally; an example placeholder is <commands and evidence>.\n'
-        document_check('headless_surface_note', (control+literal+'```text\n<commands and evidence>\n```\n').encode(), authors)
+        document_check('headless_surface_note', (control+literal+'```text\n<commands and evidence>\n```\n').encode(), authors, edition='1.5.0-beta.1')
 
     def test_appendix_sections_require_visible_content(self):
         from dasops.scaffold_v15 import document_check
@@ -145,9 +145,9 @@ class TestV15ScaffoldInputs(unittest.TestCase):
             authors = {kind: prefix+'<commands and evidence>\n### Other\nOther prose.\n'}
             for value in ('', '  \n', '<!-- explanation -->', '```sh\npytest\n```', '- [ ] '):
                 with self.subTest(kind=kind, value=value), self.assertRaisesRegex(ValueError, heading):
-                    document_check(kind, (prefix+value+'\n### Other\nOther prose.\n').encode(), authors)
-            document_check(kind, (prefix+'Run `pytest`; retain its report.\n### Other\nOther prose.\n').encode(), authors)
-            document_check(kind, (prefix+'#### Commands\nRun `pytest`; retain its report.\n### Other\nOther prose.\n').encode(), authors)
+                    document_check(kind, (prefix+value+'\n### Other\nOther prose.\n').encode(), authors, edition='1.5.0-beta.1')
+            document_check(kind, (prefix+'Run `pytest`; retain its report.\n### Other\nOther prose.\n').encode(), authors, edition='1.5.0-beta.1')
+            document_check(kind, (prefix+'#### Commands\nRun `pytest`; retain its report.\n### Other\nOther prose.\n').encode(), authors, edition='1.5.0-beta.1')
 
     def test_local_references_do_not_escape(self):
         from dasops.scaffold_v15 import local
@@ -165,10 +165,10 @@ class TestV15ScaffoldInputs(unittest.TestCase):
             for heading in ('7. '+title+' (project guidance)', title.lower()):
                 prefix = control+'### '+heading+'\n'
                 with self.subTest(kind=kind, heading=heading):
-                    document_check(kind, (prefix+'Run `pytest`; retain the report.\n### Other\nOther prose.\n').encode(), authors)
+                    document_check(kind, (prefix+'Run `pytest`; retain the report.\n### Other\nOther prose.\n').encode(), authors, edition='1.5.0-beta.1')
                     for value in ('', '<!-- hidden value -->', '```text\nexample\n```'):
                         with self.subTest(value=value), self.assertRaisesRegex(ValueError, 'visible content'):
-                            document_check(kind, (prefix+value+'\n### Other\nOther prose.\n').encode(), authors)
+                            document_check(kind, (prefix+value+'\n### Other\nOther prose.\n').encode(), authors, edition='1.5.0-beta.1')
 
 
 if __name__ == "__main__":

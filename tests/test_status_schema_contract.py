@@ -55,6 +55,8 @@ class StatusSchemaContractTests(unittest.TestCase):
         )
         self.assertNotIn("FileNotFoundError", proc.stderr)
         self.assertIn(f"Change: {CHANGE_ID}", proc.stdout)
+        self.assertIn("Document readiness only", proc.stdout)
+        self.assertIn("acceptance qualification are not evaluated", proc.stdout)
 
 
 if __name__ == "__main__":
