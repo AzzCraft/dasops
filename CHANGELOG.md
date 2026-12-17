@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.0-beta.2 — Unpublished local candidate, 2026-12-11
+
+- Select Standard Beta2 explicitly while preserving Beta1 identities and rejecting mixed catalogs, mirrors and project state.
+- Keep one real headless scaffold/install path and propagate missing documents or draft-field failures.
+- Ship the same fixed build recipe as Cadence, with explicit Beta1/Beta2 version selection.
+
+
 ## v1.2.0-beta.1 — Unreleased
 
 - Reject empty required sections in imported Headless Surface Notes and Context

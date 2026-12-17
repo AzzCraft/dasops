@@ -394,7 +394,23 @@ REQUIRED_PATHS: dict[str, str] = {
 def audit_repo(repo_root: Path) -> AuditResult:
     """Check a repo for DAS compliance.  Returns an AuditResult with findings."""
     findings: list[str] = []
-    for rel, expected_kind in REQUIRED_PATHS.items():
+    required = REQUIRED_PATHS
+    # A generated headless product has its own declared surface. Never infer
+    # headlessness from absence of a UI spec in an arbitrary legacy repository.
+    if (repo_root / '.dasops-scaffold.json').exists():
+        from .scaffold_v15 import STATE, bounded_input, load, local, metadata
+        try:
+            state = load(local(repo_root, STATE))
+            docs = state['documents']
+            master = bounded_input(local(repo_root, 'docs/master_doc.md'), 8 * 1024 * 1024)
+            if (state['interactionProfile'] == 'headless' and 'ui_spec' not in docs
+                    and docs['headless_surface_note'] == 'docs/headless_surface_note.md'
+                    and metadata(master.decode())['Interaction profile'] == 'headless'):
+                required = {**REQUIRED_PATHS, 'docs/headless_surface_note.md': 'file'}
+                del required['docs/ui_spec.md']
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError):
+            findings.append('invalid scaffold surface declaration')
+    for rel, expected_kind in required.items():
         target = repo_root / rel
         if not target.exists():
             findings.append(f"missing {rel}")
@@ -533,7 +549,8 @@ def normalize_report(repo_root: Path) -> dict[str, object]:
 
 def trace_report(repo_root: Path) -> dict[str, object]:
     audit = audit_repo(repo_root)
-    trace_issues = trace_check(repo_root)
+    relations = []
+    trace_issues = trace_check(repo_root, relations=relations)
     problems = [{"artifact": "layout", "message": f"{TASK_ID} trace-check: {finding}"}
                 for finding in audit.findings]
     problems.extend(
@@ -542,6 +559,9 @@ def trace_report(repo_root: Path) -> dict[str, object]:
     )
     ok = not problems
     kinds = ["layout", "version-changelog"] if ok else []
+    attempted = bool(relations) or any(issue.startswith("BDD trace:") for issue in trace_issues)
+    if relations and ok:
+        kinds.append("declared-scenarios")
     return {
         "schemaVersion": 1,
         "task": TASK_ID,
@@ -549,8 +569,8 @@ def trace_report(repo_root: Path) -> dict[str, object]:
         "ok": ok,
         "repoRoot": str(repo_root),
         "kinds": kinds,
-        "scope": "layout-and-version-only",
-        "relations": [],
+        "scope": "layout-version-and-declared-scenarios" if attempted else "layout-and-version-only",
+        "relations": relations,
         "problems": problems,
     }
 
@@ -582,7 +602,7 @@ def repair_doc_links(repo_root: Path) -> list[str]:
     return broken
 
 
-def trace_check(repo_root: Path) -> list[str]:
+def trace_check(repo_root: Path, *, relations=None) -> list[str]:
     """Verify that key artifacts trace back to the standard."""
     issues: list[str] = []
     version_file = repo_root / "VERSION"
@@ -599,4 +619,11 @@ def trace_check(repo_root: Path) -> list[str]:
             ver = version_file.read_text().strip()
             if ver and re.search(r"(?<![\w.+-])" + re.escape(ver) + r"(?![\w.+-])", content) is None:
                 issues.append(f"CHANGELOG.md does not mention current version {ver}")
+    from .scaffold_v15 import scenario_relations
+    try:
+        linked = scenario_relations(repo_root)
+        if relations is not None:
+            relations.extend(linked)
+    except (OSError, ValueError, RuntimeError) as exc:
+        issues.append(f"BDD trace: {exc}")
     return issues

@@ -19,7 +19,8 @@ import subprocess
 import time
 import uuid
 
-VERSION = '1.2.0-beta.1'
+VERSION = '1.2.0-beta.2'
+PYTHON_VERSIONS = {'1.2.0-beta.1': '1.2.0b1', '1.2.0-beta.2': '1.2.0b2'}
 SHA = re.compile(r'[0-9a-f]{64}\Z')
 COMMIT = re.compile(r'[0-9a-f]{40}\Z')
 
@@ -44,7 +45,7 @@ if c['operation']=='build':
         with contextlib.redirect_stdout(sys.stderr):
             from setuptools.build_meta import build_wheel
             name=build_wheel(str(output))
-        if name!='dasops-1.2.0b1-py3-none-any.whl':raise RuntimeError('wrong wheel identity')
+        if name!=c['filename']:raise RuntimeError('wrong wheel identity')
     else:
         if Path('cadence-core/cmd/cadence/release_version.txt').read_text().strip()!=c['version']:
             raise RuntimeError('stale embedded VERSION')
@@ -57,10 +58,10 @@ else:
     if c['component']=='dasops':
         subprocess.run([sys.executable,'-I','-m','venv','/tmp/install'],check=True)
         subprocess.run(['/tmp/install/bin/python','-I','-m','pip','install','--no-index','--no-deps',
-                        '--no-compile','/asset/dasops-1.2.0b1-py3-none-any.whl'],check=True,stdout=sys.stderr)
+                        '--no-compile','/asset/'+c['filename']],check=True,stdout=sys.stderr)
         code="import dasops,importlib.metadata as m,json;print(json.dumps({'version':m.version('dasops'),'module':dasops.__file__}))"
         value=json.loads(subprocess.check_output(['/tmp/install/bin/python','-I','-B','-c',code],cwd='/tmp'))
-        if value['version']!='1.2.0b1' or not value['module'].startswith('/tmp/install/'):
+        if value['version']!=c['pythonVersion'] or not value['module'].startswith('/tmp/install/'):
             raise RuntimeError('installation fallback or wrong package')
     else:
         value=json.loads(subprocess.check_output(['/asset/cadence-linux-amd64','version','--json'],cwd='/tmp'))
@@ -112,7 +113,8 @@ def material_path(root,row):
     return path
 
 
-def preflight(component,source,materials,materials_sha,materials_root):
+def preflight(component,source,materials,materials_sha,materials_root,version=VERSION):
+    if version not in PYTHON_VERSIONS:raise ValueError('unsupported component version')
     # Bind mounts refer to this host's pinned trees; a remote daemon sees other files.
     if (os.environ.get('DOCKER_HOST','') and not os.environ['DOCKER_HOST'].startswith('unix://')) or os.environ.get('DOCKER_CONTEXT','default') not in {'','default'}:
         raise ValueError('this finite build requires the local default Docker daemon')
@@ -124,7 +126,7 @@ def preflight(component,source,materials,materials_sha,materials_root):
         raise ValueError('fixed Linux build materials required')
     if type(c['sourceDateEpoch']) is not int or not 315532800<=c['sourceDateEpoch']<=2147483647:
         raise ValueError('fixed reproducible epoch required')
-    if (source/'VERSION').read_text().strip()!=VERSION:raise ValueError('wrong component version')
+    if (source/'VERSION').read_text().strip()!=version:raise ValueError('wrong component version')
     bound={};go=None
     if component=='dasops':
         wheels=c['buildWheels']
@@ -189,16 +191,17 @@ def container(c,control,output,mounts):
                 process.wait(timeout=10);process.stdout.close()
 
 
-def build(component,source,materials,materials_sha,materials_root,out,source_commit,control_commit):
+def build(component,source,materials,materials_sha,materials_root,out,source_commit,control_commit,version=VERSION):
     if not COMMIT.fullmatch(source_commit) or not COMMIT.fullmatch(control_commit):raise ValueError('exact source/control commits required')
-    c,wheels,go=preflight(component,source,materials,materials_sha,materials_root)
+    c,wheels,go=preflight(component,source,materials,materials_sha,materials_root,version)
     original=tree_digest(source);out.mkdir()
     control=out/'control';control.mkdir();(control/'worker.py').write_text(WORKER)
-    worker={'component':component,'version':VERSION,'epoch':c['sourceDateEpoch'],'wheels':list(wheels),'operation':'build'}
+    filename='dasops-'+PYTHON_VERSIONS[version]+'-py3-none-any.whl' if component=='dasops' else 'cadence-linux-amd64'
+    worker={'component':component,'version':version,'pythonVersion':PYTHON_VERSIONS[version],
+            'filename':filename,'epoch':c['sourceDateEpoch'],'wheels':list(wheels),'operation':'build'}
     (control/'worker-input.json').write_text(json.dumps(worker))
     mounts=[(source,'/candidate')]+[(path,'/wheels/'+name) for name,path in wheels.items()]
     if go:mounts.append((go,'/toolchain'))
-    filename='dasops-1.2.0b1-py3-none-any.whl' if component=='dasops' else 'cadence-linux-amd64'
     hashes=[]
     for index in (1,2):
         target=out/f'build-{index}';target.mkdir();container(c,control,target,mounts)
@@ -211,7 +214,7 @@ def build(component,source,materials,materials_sha,materials_root,out,source_com
         hashes.append(sha(payload))
     if hashes[0]!=hashes[1]:raise ValueError('independent build bytes differ')
     if tree_digest(source)!=original:raise ValueError('source changed during build')
-    preflight(component,source,materials,materials_sha,materials_root)
+    preflight(component,source,materials,materials_sha,materials_root,version)
     worker['operation']='install';(control/'worker-input.json').write_text(json.dumps(worker))
     installed=out/'installation';installed.mkdir();container(c,control,installed,[(out/'build-1','/asset')])
     (installed/'result').rename(installed/'installation.json')
@@ -219,7 +222,7 @@ def build(component,source,materials,materials_sha,materials_root,out,source_com
     if (original_install.is_symlink() or not original_install.is_file() or original_install.stat().st_size>65536
             or {p.name for p in installed.iterdir()}!={'installation.json'}):
         raise ValueError('ordinary bounded installation observation required')
-    binding={'schemaVersion':'1.0.0','component':component,'version':VERSION,'sourceCommit':source_commit,
+    binding={'schemaVersion':'1.0.0','component':component,'version':version,'sourceCommit':source_commit,
              'controlCommit':control_commit,'sourceTreeSha256':original,'recipeSha256':sha(Path(__file__)),
              'materialsSha256':materials_sha,'imageId':c['imageId'],'platform':c['platform'],
              'payload':filename,'payloadSha256':hashes[0],'payloadBytes':(out/'build-1'/filename).stat().st_size}
@@ -230,10 +233,11 @@ def build(component,source,materials,materials_sha,materials_root,out,source_com
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--component',choices=['dasops','cadence-oss'],required=True)
+    p.add_argument('--version',choices=tuple(PYTHON_VERSIONS),default=VERSION)
     for name in ('source','materials','materials-root','out'):p.add_argument('--'+name,type=Path,required=True)
     for name in ('materials-sha256','source-commit','control-commit'):p.add_argument('--'+name,required=True)
     a=p.parse_args()
-    print(json.dumps(build(a.component,a.source,a.materials,a.materials_sha256,a.materials_root,a.out,a.source_commit,a.control_commit)))
+    print(json.dumps(build(a.component,a.source,a.materials,a.materials_sha256,a.materials_root,a.out,a.source_commit,a.control_commit,a.version)))
 
 
 if __name__=='__main__':main()

@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.1.0",
-  "minimumCollectedTests": 1676,
+  "minimumCollectedTests": 1792,
   "publicTestPaths": [
     "tests/integration",
     "tests/bootstrap/test_adoption_prepare.py",
@@ -32,6 +32,7 @@
     "tests/test_factory.py",
     "tests/test_golden.py",
     "tests/test_locks.py",
+    "tests/test_product_check_reports.py",
     "tests/test_prompts.py",
     "tests/test_remediation_specs.py",
     "tests/test_repo_factory.py",

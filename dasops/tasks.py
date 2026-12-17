@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import re
 import shlex
@@ -429,6 +430,33 @@ def _artifact_status_from_snapshot(artifacts, texts, rows):
     return status
 
 
+def _print_execution_history(root: Path, plan: Path, text: str) -> None:
+    """Latest local receipts per check for these plan bytes, never a current grant."""
+    from .scaffold_v15 import bounded_input, digest, local, PRODUCT_REPORT_LIMIT
+    expected = digest(text.encode('utf-8'))
+    latest = {}
+    for path in (root / '.cadence/out/product-checks').glob('*/result.json'):
+        rel = path.relative_to(root).as_posix()
+        try:
+            row = json.loads(bounded_input(local(root, rel), PRODUCT_REPORT_LIMIT))
+            if (row['verificationPlan'] != plan.relative_to(root).as_posix()
+                    or row['planDigest'] != expected or row['receiptPath'] != rel
+                    or row['status'] not in ('passed', 'failed')
+                    or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}', row['id'])
+                    or not re.fullmatch(re.escape(row['id']) + r'-[a-z0-9_]+', path.parent.name)):
+                continue
+            attempt = (row['finishedAt'], row['status'], rel)
+            if isinstance(attempt[0], str) and attempt > latest.get(row['id'], ()):
+                latest[row['id']] = attempt
+        except (OSError, ValueError, TypeError, KeyError, RecursionError):
+            continue
+    print("Local execution history for this plan (per check only), acceptance: not_evaluated")
+    if not latest:
+        print("No matching execution receipt. Execution is unknown.")
+    for check, (_, outcome, path) in sorted(latest.items()):
+        print(f"  {check}: {outcome}  {path}")
+
+
 def print_status(repo_root: Path, change_id: str) -> None:
     artifacts = read_schema(repo_root)
     validate_id("change_id", change_id)
@@ -439,6 +467,22 @@ def print_status(repo_root: Path, change_id: str) -> None:
     texts, rows = _read_status_snapshot(change_dir, artifacts)
     status = _artifact_status_from_snapshot(artifacts, texts, rows)
     print(f"Change: {change_id}\n")
+    print("Document readiness only: DONE means the managed artifact is present and no longer draft.")
+    print("Current source validity and acceptance qualification are not evaluated by this command.\n")
+    from .scaffold_v15 import selected_scenario_cases
+    try:
+        mappings = selected_scenario_cases(texts.get("verification_plan.md") or "")
+    except ValueError as exc:
+        print(f"Scenario selection invalid ({exc})")
+    else:
+        if mappings:
+            for scenario, case in mappings:
+                print(f"Planned {scenario} → {case}")
+        else:
+            print("No explicit BDD case mapping. Scenario coverage remains unknown.")
+    if texts.get("verification_plan.md"):
+        _print_execution_history(repo_root, change_dir / "verification_plan.md", texts["verification_plan.md"])
+    print("Execution and acceptance require separate evidence. No release permission is inferred.\n")
     for artifact in artifacts:
         text = texts[artifact.generates]
         tag = " (draft)" if text is not None and _text_is_draft(text) else ""

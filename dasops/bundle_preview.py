@@ -217,6 +217,23 @@ def validate_preview_response(request, result):
     return result
 
 
+def seal_executable(fd: int) -> None:
+    """Make the executable immutable, then confirm every seal before use."""
+    try:
+        add, read = fcntl.F_ADD_SEALS, fcntl.F_GET_SEALS
+        required = fcntl.F_SEAL_WRITE | fcntl.F_SEAL_GROW | fcntl.F_SEAL_SHRINK | fcntl.F_SEAL_SEAL
+    except AttributeError:
+        # Some Python builds omit the names even though memfd supports sealing.
+        # Linux x86-64 UAPI: linux/fcntl.h and asm-generic/fcntl.h.
+        if sys.platform != 'linux' or os.uname().machine != 'x86_64':
+            raise OSError('executable seal constants unavailable') from None
+        add, read = 1024 + 9, 1024 + 10
+        required = 0x08 | 0x04 | 0x02 | 0x01
+    fcntl.fcntl(fd, add, required)
+    if fcntl.fcntl(fd, read) & required != required:
+        raise OSError('incomplete executable seals')
+
+
 def pin_native(binary, binary_sha256, release_version, timeout):
     """Seal the existing fixed consumer once; the caller installs its trusted policy."""
     path = Path(binary)
@@ -225,6 +242,8 @@ def pin_native(binary, binary_sha256, release_version, timeout):
         source = os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_CLOEXEC)
         if not stat.S_ISREG(os.fstat(source).st_mode) or _hash_fd(source)!=binary_sha256:
             raise CadenceDependencyError('native consumer executable differs from its installed pin')
+        if not all(hasattr(os, key) for key in ('memfd_create', 'MFD_CLOEXEC', 'MFD_ALLOW_SEALING')):
+            raise CadenceDependencyError('sealed memfd execution is unavailable')
         sealed = os.memfd_create('das-native-qualification',os.MFD_CLOEXEC|os.MFD_ALLOW_SEALING)
         size = os.fstat(source).st_size
         offset=0
@@ -238,7 +257,7 @@ def pin_native(binary, binary_sha256, release_version, timeout):
                 position+=written
             offset+=len(data)
         os.fchmod(sealed,0o500)
-        fcntl.fcntl(sealed,fcntl.F_ADD_SEALS,fcntl.F_SEAL_WRITE|fcntl.F_SEAL_GROW|fcntl.F_SEAL_SHRINK|fcntl.F_SEAL_SEAL)
+        seal_executable(sealed)
         if _hash_fd(sealed)!=binary_sha256 or _hash_fd(source)!=binary_sha256:
             raise CadenceDependencyError('native consumer changed while pinning')
         # This identity call is before the writer transaction. No candidate

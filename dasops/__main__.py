@@ -226,7 +226,7 @@ def main(argv=None) -> int:
     p_create.add_argument("--dest", required=True, help="Destination directory for the new product repo")
     p_create.add_argument("--master-doc", required=True, help="Path to master_doc.md")
     p_create.add_argument("--ui-spec", required=False, help="Path to ui_spec.md")
-    p_create.add_argument("--standard-release", default="1.4.0", choices=["1.4.0", "1.5.0-beta.1"])
+    p_create.add_argument("--standard-release", default="1.4.0", choices=["1.4.0", "1.5.0-beta.1", "1.5.0-beta.2"])
     p_create.add_argument("--from-suite", help="Fixed, synced Suite workspace for 1.5")
     p_create.add_argument("--runtime-commit", help="Explicit full Cadence commit for a new 1.4 product's runtime declaration")
     p_create.add_argument("--headless-note")
@@ -540,7 +540,7 @@ def main(argv=None) -> int:
         except (RuntimeError, ValueError) as exc:
             raise SystemExit(str(exc)) from exc
         print(f"Created product repo: {dest}")
-        if args.standard_release == "1.5.0-beta.1":
+        if args.standard_release in ("1.5.0-beta.1", "1.5.0-beta.2"):
             from .scaffold_v15 import verify
             print(json.dumps(verify(dest, scope="scaffold"), indent=2))
         return 0

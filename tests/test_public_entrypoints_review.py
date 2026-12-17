@@ -137,7 +137,7 @@ def test_gui_preflights_source_and_retains_created_product_on_install_failure(tm
         def file_uploader(self, *args, **kwargs): return SimpleNamespace(getvalue=lambda: b"# Synthetic input\n")
         def selectbox(self, label, options, **kwargs):
             if label == "DAS Standard release":
-                assert options == ["1.4.0", "1.5.0-beta.1"]
+                assert options == ["1.4.0", "1.5.0-beta.1", "1.5.0-beta.2"]
                 return "1.4.0"  # Keep this legacy install-failure regression on its original path.
             assert label == "Cadence tier"
             assert options == ["oss"]
@@ -169,6 +169,85 @@ def test_gui_preflights_source_and_retains_created_product_on_install_failure(tm
         assert any("was created" in error and "installation failed" in error for error in errors)
     else:
         assert not product.exists() and not created and errors
+
+
+@pytest.mark.parametrize("edition", ["1.5.0-beta.1", "1.5.0-beta.2"])
+@pytest.mark.parametrize("has_suite", [False, True])
+def test_gui_v15_uses_the_explicit_suite_for_creation_and_installation(tmp_path, monkeypatch, edition, has_suite):
+    from dasops import scaffold_v15
+
+    product, suite = tmp_path / "product", tmp_path / "selected-suite"
+    (suite / "src/cadence-oss").mkdir(parents=True)
+    errors, created, verified, installed, uploads, hints = [], [], [], [], [], []
+
+    class UI:
+        def text_input(self, label, value="", **kwargs):
+            if label == "Product repo output directory": return str(product)
+            if label.startswith("Fixed synced Suite"): return " " + str(suite) + " " if has_suite else ""
+            if label == "DAS Suite path": return str(tmp_path / "unselected-suite")
+            if label == "Git base": return "https://example.invalid/unselected"
+            return value
+        def checkbox(self, label, value=False, **kwargs):
+            return True if label == "Install Cadence under vendor/cadence" else value
+        def file_uploader(self, label, **kwargs):
+            uploads.append(label)
+            if label.startswith("UI Spec"): return None
+            return SimpleNamespace(getvalue=lambda: label.encode())
+        def selectbox(self, label, options, **kwargs):
+            if label == "DAS Standard release":
+                assert edition in options
+                return edition
+            return options[0]
+        def radio(self, *args, **kwargs): return "Clone from Git base"
+        def button(self, *args, **kwargs): return True
+        def error(self, text): errors.append(text)
+        def exception(self, exc): raise exc
+        def info(self, text): hints.append(text)
+        def __getattr__(self, name): return lambda *args, **kwargs: None
+
+    monkeypatch.setitem(sys.modules, "streamlit", UI())
+    path = Path(__file__).resolve().parents[1] / "gui/app.py"
+    spec = importlib.util.spec_from_file_location("review_v15_gui", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    def create(**kwargs):
+        assert kwargs["standard_release"] == edition
+        assert kwargs["from_suite"] == suite and kwargs["runtime_commit"] is None
+        assert kwargs["ui_spec_path"] is None
+        for field, label in (("master_doc_path", "Master Doc"), ("headless_note_path", "Headless Surface"),
+                             ("context_pack_path", "Context Pack"), ("extension_manifest_path", "Local extensions")):
+            assert kwargs[field].read_text().startswith(label)
+        created.append(kwargs)
+        product.mkdir()
+        return product
+
+    def verify(root, scope):
+        verified.append((root, scope))
+        return {"qualification": False}
+
+    def install(command, **kwargs):
+        installed.append(command)
+        assert kwargs["cwd"] == str(product)
+        return SimpleNamespace(returncode=0, stdout="controlled installer result")
+
+    monkeypatch.setattr(module, "create_product_repo", create)
+    monkeypatch.setattr(scaffold_v15, "verify", verify)
+    monkeypatch.setattr(module.subprocess, "run", install)
+    module.main()
+    assert all(any(label.startswith(prefix) for label in uploads)
+               for prefix in ("Headless Surface", "Context Pack", "Local extensions"))
+    if has_suite:
+        assert not errors and product.is_dir() and len(created) == 1
+        assert verified == [(product, "scaffold")]
+        assert installed == [["bash", "./scripts/install_cadence_vendor.sh", "--tier", "oss", "--from-suite", str(suite)]]
+        assert any("--verification-plan" in hint for hint in hints)
+        assert all(not created[0][field].exists() for field in
+                   ("master_doc_path", "headless_note_path", "context_pack_path", "extension_manifest_path"))
+    else:
+        assert errors == ["Select a fixed synced Suite workspace for Standard 1.5."]
+        assert not product.exists() and not created and not verified and not installed
+
 
 @pytest.mark.parametrize("defect", ["tasks-link", "lock-link", "owner", "zero-lease", "string-lease"])
 def test_doctor_and_product_verify_refuse_same_invalid_state(tmp_path, defect):

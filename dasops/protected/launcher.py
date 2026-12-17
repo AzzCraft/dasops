@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
-import fcntl
 import hashlib
 import os
 from pathlib import Path
@@ -12,6 +11,7 @@ import subprocess
 import time
 from typing import Any, Iterable
 
+from ..bundle_preview import seal_executable
 from .canonical import with_self_digest
 from .state_store import ProtectedStateStore
 
@@ -81,11 +81,7 @@ def _sealed_executable(name: str, content: bytes) -> int:
             written = os.write(fd, view)
             view = view[written:]
         os.fchmod(fd, 0o500)
-        fcntl.fcntl(
-            fd,
-            fcntl.F_ADD_SEALS,
-            fcntl.F_SEAL_WRITE | fcntl.F_SEAL_GROW | fcntl.F_SEAL_SHRINK | fcntl.F_SEAL_SEAL,
-        )
+        seal_executable(fd)
         os.lseek(fd, 0, os.SEEK_SET)
         return fd
     except Exception:

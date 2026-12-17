@@ -213,11 +213,16 @@ while final service admission and installed qualification remain unfinished.
     exactly that ID-to-bytes set. URLs, moving branches or package names alone
     are insufficient. The receiver does not recursively decode these blobs; a
     consuming adapter must obtain any additional format/expansion qualification.
-11. Use installed limits, never candidate-requested overrides. The wire ceiling
-    is 2048 source files, 64 external materials, 16 MiB per file/material, 64 MiB
+11. Use installed limits, never candidate-requested overrides. The candidate
+    material contract and receiver storage ceilings are 2048 source files,
+    64 external materials, 16 MiB per file/material, 64 MiB
     total material bytes, 80 MiB each raw/decoded archive and 1 MiB manifest.
     Paths have at most 16 segments and 240 UTF-8 bytes. Smaller local limits are
     supported. Security counters validate exact numbers before JCS conversion.
+    These ceilings do not establish transport support at those sizes. The
+    [authenticated finite govern entry](#authenticated-finite-govern-entry)
+    currently accepts at most 65536 bytes for the complete encoded intent frame,
+    including JSON and Base64 overhead; larger-object transport remains open.
 12. A cumulative Linux CLOCK_BOOTTIME deadline covers decode, inventory, writes
     and readback. This synchronous library detects expiry between operations;
     it cannot preempt a stalled kernel filesystem call. The installed supervisor
@@ -526,7 +531,8 @@ Small complete candidates can be received through the existing submit frame,
 as described below. Complete supported-input/deployment closure remains open;
 larger transport is required only where that approved closure needs it.
 Requests use the existing closed
-`resource-action-intent/v1`, capped at 64 KiB. One thirty-second CLOCK_BOOTTIME
+`resource-action-intent/v1`, capped at 64 KiB (65536 bytes for the complete
+encoded intent frame). One thirty-second CLOCK_BOOTTIME
 deadline covers the frame exchange; the native checks retain their original
 shared two-second budget. The installed supervisor must also bound callbacks
 and filesystem calls, which Python deadlines cannot preempt.
@@ -547,7 +553,7 @@ complete Candidate Binding; its semantic digest must equal `candidateDigest`.
 The two byte strings use canonical ASCII base64. `externalMaterials` maps every
 declared materialId to its complete canonical base64 bytes, with no missing or
 additional IDs. The entire original intent, including encoded materials and JSON
-overhead, must fit the unchanged 64 KiB frame before decoding. This is not a
+overhead, must fit the unchanged 65536-byte frame before decoding. This is not a
 chunked uploader: larger objects need the still-open installed transport.
 Neither form accepts a filesystem path, repository, executable, decoder or
 caller-selected output root. Original nested counters are validated before JCS

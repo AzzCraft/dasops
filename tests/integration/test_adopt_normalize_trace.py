@@ -92,3 +92,94 @@ def test_ops_002_failure_output_names_missing_artifact_and_command(tmp_path: Pat
     assert "OPS-002" in output
     assert "trace-check" in output
     assert "docs/master_doc.md" in output
+
+
+def _linked_product(root):
+    _seed_legacy_repo(root)
+    _run_json([sys.executable, "-m", "dasops", "adopt-repo", str(root), "--json"])
+    master = root / "docs/master_doc.md"
+    master.write_text("""###### Workflow W1 — Create invoice
+- **FR-001**: invoice
+  - **BDD scenarios** (recommended): `SCN-001` → `orders.feature#SCN-001`
+- **FR-002**: decline
+  - **BDD scenarios**: `W1.S2` → `orders.feature`
+""")
+    feature = root / "orders.feature"
+    feature.write_text("""Feature: Invoice
+  # - Workflows: W1
+  # - Requirements: FR-001
+  # - Contracts: POST /invoice
+  # - Gate: orders
+  Scenario Outline: SCN-001 bill available stock
+    Given a product
+    When billed
+    Then the total is correct
+
+  # Workflows: W1
+  # Requirements: FR-002
+  # Contracts: POST /invoice
+  # Gate: orders
+  Scenario: W1.S2 decline incomplete orders
+    Given a missing product
+    When billed
+    Then billing is declined
+""")
+    return master, feature
+
+
+def test_trace_cli_resolves_master_to_scenario_and_rechecks_the_current_file(tmp_path):
+    master, feature = _linked_product(tmp_path)
+    cmd = [sys.executable, "-m", "dasops", "trace-check", str(tmp_path), "--json"]
+    trace = _run_json(cmd)
+    assert trace["scope"] == "layout-version-and-declared-scenarios"
+    assert [(r["scenario"], r["workflows"], r["requirements"]) for r in trace["relations"]] == [
+        ("SCN-001", ["W1"], ["FR-001"]), ("W1.S2", ["W1"], ["FR-002"])]
+    assert trace["relations"][0]["contracts"] == ["POST /invoice"]
+    assert trace["relations"][1]["gates"] == ["orders"]
+    master.write_text(master.read_text().replace("#SCN-001", "#W1.S2"))
+    failed = _run_json(cmd, ok=(1,))
+    assert not failed["ok"] and "fragment" in str(failed["problems"])
+
+
+def test_trace_rejects_dangling_or_incomplete_relations(tmp_path):
+    from dasops.adopt import trace_report, trace_check
+    master, feature = _linked_product(tmp_path)
+    old = feature.read_text()
+    for source in (
+        old.replace("# Workflows: W1", ""), old.replace("# Requirements: FR-002", ""),
+        old.replace("# Requirements: FR-002", "# Requirements: FR-001"),
+        old.replace("# - Workflows: W1", "# - Workflows: W12"),
+        old.replace("# Gate: orders", ""), old.replace("# Contracts: POST /invoice", ""),
+        old.replace("Scenario: W1.S2", "Scenario: W1.S20"), old + old,
+    ):
+        feature.write_text(source)
+        assert trace_check(tmp_path), source
+        assert not trace_report(tmp_path)["ok"]
+    feature.write_text(old)
+    original = master.read_text()
+    for stale in (original.replace("orders.feature#", "absent.feature#"),
+                  original.replace("orders.feature#", "../orders.feature#"),
+                  original.replace("orders.feature#", "orders.feature##"),
+                  original.replace("###### Workflow W1", "```md\n###### Workflow W1\n```\n"),
+                  original.replace("FR-001", "FR-007"),
+                  original.replace("→", "??")):
+        master.write_text(stale)
+        assert not trace_report(tmp_path)["ok"], stale
+    master.write_text(original)
+    feature.rename(tmp_path / "old.feature")
+    feature.symlink_to("old.feature")
+    assert not trace_report(tmp_path)["ok"]
+
+
+def test_legacy_links_are_outside_feature_scope_and_examples_cannot_forge_relations(tmp_path):
+    from dasops.adopt import trace_report
+    master, feature = _linked_product(tmp_path)
+    valid = master.read_text()
+    master.write_text(valid.replace("orders.feature", "test_orders.py") + "\n###### Workflow W1 — old\n")
+    legacy = trace_report(tmp_path)
+    assert legacy["ok"] and legacy["scope"] == "layout-and-version-only"
+    master.write_text(valid.replace("invoice\n", "invoice\n- **FR-XXX**: next\n"))
+    assert not trace_report(tmp_path)["ok"]
+    master.write_text(valid)
+    feature.write_text("Feature: docstring\n  ```text/plain\n" + feature.read_text() + "\n  ```\n")
+    assert not trace_report(tmp_path)["ok"]

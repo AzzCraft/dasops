@@ -8,7 +8,7 @@ on:
         required: true
         type: string
       materials_artifact_id:
-        description: "Prepared offline build materials artifact ID for 1.2.0-beta.1"
+        description: "Prepared offline build materials artifact ID for 1.2.0-beta.2"
         required: false
         type: string
       materials_run_id:
@@ -280,7 +280,7 @@ jobs:
   build_tools:
     name: build fixed beta tool without signing credentials
     needs: validate
-    if: ${{ needs.validate.outputs.version == '1.2.0-beta.1' }}
+    if: ${{ needs.validate.outputs.version == '1.2.0-beta.2' }}
     permissions:
       contents: read
       actions: read
@@ -338,7 +338,7 @@ jobs:
           version="$(git -C tag-source show HEAD:VERSION | tr -d '\r\n')"
           commit="$(git -C tag-source rev-parse "$REQUESTED_TAG^{commit}")"
           tag_object="$(git -C tag-source rev-parse "refs/tags/$REQUESTED_TAG")"
-          [[ "$version" == '1.2.0-beta.1' && "$REQUESTED_TAG" == "v$version" ]]
+          [[ "$version" == '1.2.0-beta.2' && "$REQUESTED_TAG" == "v$version" ]]
           [[ "$(git -C tag-source cat-file -t "$tag_object")" == tag ]]
           [[ "$commit" == "$EXPECTED_COMMIT" && "$tag_object" == "$EXPECTED_TAG_OBJECT" ]]
           [[ "$(git -C tag-source rev-parse HEAD)" == "$commit" ]]
@@ -538,14 +538,14 @@ jobs:
             -cf "$bundle" -C "$ARTIFACT_DIR" "$archive_name" "$sbom_name" release-manifest.json SHA256SUMS
           printf 'bundle=%s\n' "$bundle" >> "$GITHUB_OUTPUT"
       - name: Download protected tool asset by immutable artifact ID
-        if: ${{ needs.validate.outputs.version == '1.2.0-beta.1' }}
+        if: ${{ needs.validate.outputs.version == '1.2.0-beta.2' }}
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           artifact-ids: "${{ needs.build_tools.outputs.artifact_id }}"
           merge-multiple: true
           path: "${{ runner.temp }}/protected-tool"
       - name: Bind derived payload without executing candidate or compiler
-        if: ${{ needs.validate.outputs.version == '1.2.0-beta.1' }}
+        if: ${{ needs.validate.outputs.version == '1.2.0-beta.2' }}
         shell: bash
         env:
           VERSION: "${{ needs.validate.outputs.version }}"
@@ -564,7 +564,7 @@ jobs:
           import hashlib,json,os,stat
           from pathlib import Path
           source=Path(os.environ['TOOL_DIR']);dest=Path(os.environ['ARTIFACT_DIR'])
-          filename='dasops-1.2.0b1-py3-none-any.whl'
+          filename='dasops-1.2.0b2-py3-none-any.whl'
           def ordinary(name):
               p=source/name;i=p.lstat()
               if not stat.S_ISREG(i.st_mode) or i.st_nlink!=1 or not 0<i.st_size<=32*1024**2:
@@ -591,13 +591,13 @@ jobs:
           PY
           (
             cd "$ARTIFACT_DIR"
-            for asset in dasops-1.2.0b1-py3-none-any.whl tool-build-binding.json; do sha256sum "$asset"; done >> SHA256SUMS
+            for asset in dasops-1.2.0b2-py3-none-any.whl tool-build-binding.json; do sha256sum "$asset"; done >> SHA256SUMS
             sha256sum --check SHA256SUMS
           )
           tar --sort=name --mtime='UTC 1970-01-01' --owner=0 --group=0 --numeric-owner \
             -cf "$RUNNER_TEMP/dasops-${VERSION}-evidence.tar" -C "$ARTIFACT_DIR" \
             "dasops-${VERSION}-source.tar.gz" "dasops-${VERSION}.spdx.json" release-manifest.json \
-            SHA256SUMS dasops-1.2.0b1-py3-none-any.whl tool-build-binding.json
+            SHA256SUMS dasops-1.2.0b2-py3-none-any.whl tool-build-binding.json
       - name: Attest trusted release evidence bundle
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
         with:
