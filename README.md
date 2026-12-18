@@ -1,7 +1,7 @@
 # dasops Factory
 
-The [1.2.1-beta.2 patch](https://github.com/AzzCraft/dasops/releases/tag/v1.2.1-beta.2)
-(Python package version `1.2.1b2`) reads DAS Standard 1.5.0-beta.2 and historical Beta1 inputs. It retains the
+The [1.2.2-beta.2 patch](https://github.com/AzzCraft/dasops/releases/tag/v1.2.2-beta.2)
+(Python package version `1.2.2b2`) reads DAS Standard 1.5.0-beta.2 and historical Beta1 inputs. It retains the
 factory workflows below and adds controlled Standard adoption, authenticated
 governed operations and evidence-bound completion references. See
 [`dasops/protected/candidates/README.md`](dasops/protected/candidates/README.md)

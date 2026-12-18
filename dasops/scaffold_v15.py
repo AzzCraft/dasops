@@ -498,17 +498,40 @@ def author_section(entry, source):
     return ''.join(selected)
 
 
-# The attributes and closing '>' may be on later lines. Match the tag name
-# boundary here and ignore the example until its matching end tag.
+# Match the opening name on this line, then read complete tags across lines.
 _HTML_CODE_START = re.compile(r'<(pre|code)(?=\s|>|$)', re.IGNORECASE)
+_HTML_EXAMPLE_TOKEN = re.compile(
+    r'<!--.*?(?:-->|\Z)'  # A closing tag in a comment is just text.
+    r'|</(pre|code)\s*>'
+    r"""|<([a-z][\w:-]*)(?=[\s>])(?:[^<>"']|"[^"]*"|'[^']*')*>""",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def _html_example_end(source, start, tag):
+    """Skip nested examples of the same kind, including their quoted attributes."""
+    depth = 0
+    for token in _HTML_EXAMPLE_TOKEN.finditer(source, start):
+        closing, opening = token.groups()
+        if opening and opening.lower() == tag:
+            depth += 1
+        elif closing and closing.lower() == tag:
+            depth -= 1
+            if depth == 0:
+                return token.end()
+    return len(source)
 
 
 def document_prose(text, *, product_blocks=None):
     """Visible Markdown for metadata, headings, pending fields and references."""
-    rows=[];fence=None;hidden_end=None;code=None
+    rows=[];fence=None;code=None
     block_start = None
     lines = text.splitlines()
+    source = '\n'.join(lines)
+    offset = hidden_until = 0
     for row, line in enumerate(lines):
+        start = offset
+        offset += len(line) + 1
         mark=re.match(r'^ {0,3}(`{3,}|~{3,})(.*)$',line)
         if fence is not None:
             if mark and mark[1][0]==fence[0] and len(mark[1])>=len(fence) and not mark[2].strip():
@@ -517,32 +540,28 @@ def document_prose(text, *, product_blocks=None):
                     block_start = None
                 fence=None
             continue
-        if hidden_end is None and code is None and mark:
+        if hidden_until <= start and code is None and mark:
             if product_blocks is not None and line.rstrip(' \t') == '```das-product-checks':
                 block_start = row + 1
             fence=mark[1];continue
-        visible=[];index=0
+        visible=[];index=max(0, hidden_until - start)
         while index < len(line):
-            if hidden_end is not None:
-                end = hidden_end.search(line, index)
-                if end is None:break
-                hidden_end = None
-                index = end.end()
-            elif line[index]=='`':
+            if line[index]=='`':
                 end=index+1
                 while end<len(line) and line[end]=='`':end+=1
                 token=line[index:end]
                 if code == token:code=None
                 elif code is None:
-                    remaining=line[end:]+'\n'+'\n'.join(lines[row+1:])
+                    remaining = source[start + end:]
                     if re.search(r'(?<!`)'+re.escape(token)+r'(?!`)',remaining):code=token
                 visible.append(token);index=end
             elif code is None and line.startswith('<!--',index):
-                hidden_end = re.compile('-->')
-                index += 4
+                end = source.find('-->', start + index + 4)
+                hidden_until = len(source) if end < 0 else end + 3
+                index = hidden_until - start
             elif code is None and line[index] == '<' and (tag := _HTML_CODE_START.match(line, index)):
-                hidden_end = re.compile(r'</' + tag[1] + r'\s*>', re.IGNORECASE)
-                index = tag.end()
+                hidden_until = _html_example_end(source, start + index, tag[1].lower())
+                index = hidden_until - start
             else:
                 visible.append(line[index]);index+=1
         rows.append(''.join(visible))

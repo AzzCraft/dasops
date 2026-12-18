@@ -143,6 +143,9 @@ def test_product_check_plan_refuses_invalid_selection_before_execution(product, 
     '<!--\n{}-->\n', '~~~~markdown\n{}~~~~\n', '````\n{}````\n',
     '<pre><code>\n{}</code></pre>\n', '<CODE class="example">\n{}</CODE>\n',
     '<pre\n class="example">\n{}</pre>\n', '<code class="example"\n>\n{}</code>\n',
+    '<pre>\n<!-- </pre> -->\n{}</pre>\n',
+    '<code>\n<code>Example</code>\n{}</code>\n',
+    '<pre>\n{}</pre\n>\n',
 ])
 def test_only_visible_product_plan_can_run(product, wrapper):
     plan = product / PLAN

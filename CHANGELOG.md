@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.2-beta.2
+
+- Keep example plans inactive when a comment contains a closing tag or code elements are nested. Read the real plan after a closing tag split across lines.
+
 ## 1.2.1-beta.2
 
 - Ignore verification plan examples inside HTML pre and code blocks, including opening tags split across lines.
