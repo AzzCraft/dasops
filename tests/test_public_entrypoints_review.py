@@ -137,7 +137,7 @@ def test_gui_preflights_source_and_retains_created_product_on_install_failure(tm
         def file_uploader(self, *args, **kwargs): return SimpleNamespace(getvalue=lambda: b"# Synthetic input\n")
         def selectbox(self, label, options, **kwargs):
             if label == "DAS Standard release":
-                assert options == ["1.4.0", "1.5.0-beta.1", "1.5.0-beta.2"]
+                assert options == ["1.4.0", "1.5.0-beta.1", "1.5.0-beta.2", "1.5.0-beta.3"]
                 return "1.4.0"  # Keep this legacy install-failure regression on its original path.
             assert label == "Cadence tier"
             assert options == ["oss"]
@@ -171,7 +171,7 @@ def test_gui_preflights_source_and_retains_created_product_on_install_failure(tm
         assert not product.exists() and not created and errors
 
 
-@pytest.mark.parametrize("edition", ["1.5.0-beta.1", "1.5.0-beta.2"])
+@pytest.mark.parametrize("edition", ["1.5.0-beta.1", "1.5.0-beta.2", "1.5.0-beta.3"])
 @pytest.mark.parametrize("has_suite", [False, True])
 def test_gui_v15_uses_the_explicit_suite_for_creation_and_installation(tmp_path, monkeypatch, edition, has_suite):
     from dasops import scaffold_v15
