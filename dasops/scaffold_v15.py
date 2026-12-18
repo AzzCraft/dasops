@@ -26,8 +26,8 @@ import yaml
 from jsonschema import Draft202012Validator, FormatChecker
 from referencing import Registry
 
-EDITION = '1.5.0-beta.3'
-GUIDED_EDITIONS = ('1.5.0-beta.2', EDITION)
+EDITION = '1.5.0-beta.4'
+GUIDED_EDITIONS = ('1.5.0-beta.2', '1.5.0-beta.3', EDITION)
 SUPPORTED_EDITIONS = ('1.5.0-beta.1', *GUIDED_EDITIONS)
 STATE = '.dasops-scaffold.json'
 SUITE_FILES = ('suite_lock.json', 'suite.tooling_lock.json', 'suite_version_closure.json')
