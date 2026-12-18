@@ -20,7 +20,7 @@ import time
 import uuid
 
 VERSION = '1.2.0-beta.2'
-PYTHON_VERSIONS = {'1.2.0-beta.1': '1.2.0b1', '1.2.0-beta.2': '1.2.0b2'}
+PYTHON_VERSIONS = {'1.2.0-beta.1': '1.2.0b1', '1.2.0-beta.2': '1.2.0b2', '1.2.1-beta.2': '1.2.1b2'}
 SHA = re.compile(r'[0-9a-f]{64}\Z')
 COMMIT = re.compile(r'[0-9a-f]{40}\Z')
 

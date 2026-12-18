@@ -1,6 +1,11 @@
 # Changelog
 
-## 1.2.0-beta.2 — Unpublished local candidate, 2026-12-11
+## 1.2.1-beta.2
+
+- Ignore verification plan examples inside HTML pre and code blocks, including opening tags split across lines.
+- Check concurrent recovery against the original request after a route lock timeout.
+
+## 1.2.0-beta.2 — 2026-12-17
 
 - Select Standard Beta2 explicitly while preserving Beta1 identities and rejecting mixed catalogs, mirrors and project state.
 - Keep one real headless scaffold/install path and propagate missing documents or draft-field failures.

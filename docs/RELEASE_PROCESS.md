@@ -45,7 +45,7 @@ Legal holder: AzzCraft Inc. (重庆艾之舟科技有限公司)
 
 ## Fixed beta offline materials
 
-For the exact tool version `1.2.0-beta.1`, all three dispatch inputs are required:
+The Beta2 builds, including `1.2.1-beta.2`, require all three dispatch inputs
 `materials_artifact_id`, `materials_run_id`, and `materials_sha256`. They remain
 optional in the workflow declaration for historical versions; do not supply
 empty values for this beta or change the historical validation route.

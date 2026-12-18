@@ -1,12 +1,12 @@
 # dasops Factory
 
-The current source candidate is **1.2.0-beta.2** (Python package version
-`1.2.0b2`), with explicit DAS Standard 1.5.0-beta.2 and historical Beta1 readers. It retains the
+The [1.2.1-beta.2 patch](https://github.com/AzzCraft/dasops/releases/tag/v1.2.1-beta.2)
+(Python package version `1.2.1b2`) reads DAS Standard 1.5.0-beta.2 and historical Beta1 inputs. It retains the
 factory workflows below and adds controlled Standard adoption, authenticated
 governed operations and evidence-bound completion references. See
 [`dasops/protected/candidates/README.md`](dasops/protected/candidates/README.md)
-for the installation and trust boundaries. Final installed beta acceptance and
-publication remain unfinished; public TEST fixtures confer no deployment authority.
+for the installation and trust boundaries. Final acceptance of the installed
+reference environment remains open. Public TEST fixtures confer no deployment authority.
 
 This repository is a CLI + GUI **Factory tool** that generates DAS-aligned product repos, change folders, and workflows in a separate **Product repository** scaffold.
 
