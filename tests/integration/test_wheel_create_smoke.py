@@ -28,6 +28,23 @@ def _run(
     return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout, env=run_env)
 
 
+def test_checkout_import_reports_its_scope_and_rejects_incomplete_sources(tmp_path: Path) -> None:
+    script = Path("tests/integration/test_wheel_install.sh")
+    env = {"PYTHONOPTIMIZE": "2"}
+    result = _run(["bash", str(REPO_ROOT / script)], cwd=tmp_path, env=env)
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["scenario"] == "dasops source import"
+
+    (tmp_path / script.parent).mkdir(parents=True)
+    shutil.copyfile(REPO_ROOT / script, tmp_path / script)
+    (tmp_path / "pyproject.toml").touch()
+    (tmp_path / "dasops").mkdir()
+    (tmp_path / "dasops/__init__.py").touch()
+    result = _run(["bash", str(script)], cwd=tmp_path, env=env)
+    assert result.returncode != 0 and "__all__" in result.stderr
+    assert not result.stdout
+
+
 def _pythonpath(*paths: Path) -> dict[str, str]:
     env = os.environ.copy()
     existing = env.get("PYTHONPATH", "")
