@@ -5,8 +5,6 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-from .scaffold_v15 import SUPPORTED_EDITIONS
-
 SUPPORTED_PUBLIC_TIERS = ("oss",)
 
 
@@ -28,7 +26,7 @@ def build_install_cadence_command(
     if standard_release == "1.4.0":
         if not commit or not re.fullmatch(r"[0-9a-f]{40}", commit):
             raise ValueError("Legacy installation requires an explicit full Cadence commit")
-    elif standard_release not in SUPPORTED_EDITIONS or commit:
+    elif standard_release not in ("1.5.0-beta.1", "1.5.0-beta.2") or commit:
         raise ValueError("Unsupported edition or redundant commit; 1.5 uses the selected Suite pin")
     if from_suite:
         suite = Path(from_suite).expanduser().resolve()
@@ -98,7 +96,7 @@ def enforce_vendor_lock(repo_root: str | Path) -> list[str]:
         vendor_lock = load_vendor_lock(lock_path)
     except (OSError, ValueError, TypeError) as exc:
         return [f"Invalid tooling_lock.json: {exc}"]
-    if vendor_lock.get("standardManifestVersion") in SUPPORTED_EDITIONS:
+    if vendor_lock.get("standardManifestVersion") in ("1.5.0-beta.1", "1.5.0-beta.2"):
         from .scaffold_v15 import STATE, installed as check_installed, load
         try:
             root = Path(repo_root).resolve()

@@ -7,7 +7,6 @@ import subprocess
 import streamlit as st
 
 from dasops.scaffold import create_product_repo
-from dasops.scaffold_v15 import SUPPORTED_EDITIONS
 from dasops.vendor import SUPPORTED_PUBLIC_TIERS, build_install_cadence_command
 
 
@@ -48,8 +47,8 @@ This physical isolation prevents AI agents from accidentally running/modifying t
     default_dest = str(Path.home() / "projects" / "my-product")
     dest = st.text_input("Product repo output directory", value=default_dest)
 
-    standard_release = st.selectbox("DAS Standard release", ["1.4.0", *SUPPORTED_EDITIONS])
-    is_v15 = standard_release in SUPPORTED_EDITIONS
+    standard_release = st.selectbox("DAS Standard release", ["1.4.0", "1.5.0-beta.1", "1.5.0-beta.2"])
+    is_v15 = standard_release in ("1.5.0-beta.1", "1.5.0-beta.2")
     selected_suite = st.text_input("Fixed synced Suite workspace (required for 1.5)", value="") if is_v15 else ""
     st.subheader("Input documents")
     master_file = st.file_uploader("Master Doc (master_doc.md)", type=["md", "markdown"])

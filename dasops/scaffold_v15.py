@@ -26,9 +26,8 @@ import yaml
 from jsonschema import Draft202012Validator, FormatChecker
 from referencing import Registry
 
-EDITION = '1.5.0-beta.4'
-GUIDED_EDITIONS = ('1.5.0-beta.2', '1.5.0-beta.3', EDITION)
-SUPPORTED_EDITIONS = ('1.5.0-beta.1', *GUIDED_EDITIONS)
+EDITION = '1.5.0-beta.2'
+SUPPORTED_EDITIONS = ('1.5.0-beta.1', EDITION)
 STATE = '.dasops-scaffold.json'
 SUITE_FILES = ('suite_lock.json', 'suite.tooling_lock.json', 'suite_version_closure.json')
 SCHEMAS = {'suite_lock.json': 'suite_lock.schema.json',
@@ -270,7 +269,7 @@ expected result, named case below and raw outcome. Examples:
   and readback after target writes (§§21–22).
 
 These prompts add no automatic checks. Keep unverified combinations explicit.
-''' if edition in GUIDED_EDITIONS else ''
+''' if edition == '1.5.0-beta.2' else ''
     return (before + '## Canonical documents\n\n'
             + ''.join('- `' + path + '`\n' for path in document_paths)
             + guidance + '\n' + entry_marker + '''
@@ -859,7 +858,7 @@ def create(*, factory_root, dest_dir, master_doc_path, ui_spec_path=None,
                 guidance.write_text(guidance.read_text().replace('docs/ui_spec.md','docs/headless_surface_note.md'))
         delta=staged/'openspec/schemas/das-standard/templates/master_doc_delta.md'
         delta_text = delta.read_text().replace('./scripts/verify --mode backend','./scripts/verify')
-        if edition in GUIDED_EDITIONS:
+        if edition == '1.5.0-beta.2':
             delta_text += ('\nFor changed claims, link the owning Module Doc or Master record '
                            'and the selected verification plan (Standard guide '
                            '`guides/domain-behavior-and-reuse.md` §§17–22).\n')

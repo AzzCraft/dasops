@@ -1,13 +1,5 @@
 # Changelog
 
-## 1.2.4-beta.2 — 2026-12-19
-
-Support explicit selection of DAS Standard 1.5.0-beta.4 with its matching Suite. Earlier selections remain available.
-
-## 1.2.3-beta.2 — 2026-12-18
-
-Allow explicit selection of DAS Standard 1.5.0-beta.3 and keep previous selections. Label the legacy checkout probe as a source import check. Wheel installation is verified independently.
-
 ## 1.2.2-beta.2
 
 - Keep example plans inactive when a comment contains a closing tag or code elements are nested. Read the real plan after a closing tag split across lines.
