@@ -1,8 +1,8 @@
 # dasops Factory
 
-The [1.2.3-beta.2 patch](https://github.com/AzzCraft/dasops/releases/tag/v1.2.3-beta.2)
-(Python package version `1.2.3b2`) reads DAS Standard 1.5.0-beta.3 and historical
-Beta1 and Beta2 inputs. It retains the
+The [1.2.4-beta.2 patch](https://github.com/AzzCraft/dasops/releases/tag/v1.2.4-beta.2)
+(Python package version `1.2.4b2`) reads DAS Standard 1.5.0-beta.4 and the three
+preceding editions. It retains the
 factory workflows below and adds controlled Standard adoption, authenticated
 governed operations and evidence-bound completion references. See
 [`dasops/protected/candidates/README.md`](dasops/protected/candidates/README.md)
@@ -119,7 +119,7 @@ python3 -m pip install -r "$FACTORY_ROOT/requirements-gui.txt"
 python3 -m streamlit run "$FACTORY_ROOT/gui/app.py"
 ```
 
-For the latest patch in the GUI, explicitly select `1.5.0-beta.3` and enter
+For the latest patch in the GUI, explicitly select `1.5.0-beta.4` and enter
 the same fixed, synced `SUITE_ROOT` used by the CLI. All 1.5 selections use the
 same creation, document-profile checks, scaffold verification and pinned
 installation path. Each requires a matching Suite and Standard inputs.
@@ -220,12 +220,12 @@ Quickstart above, including installing its selected DASOps in the active venv.
 Use that same fixed `SUITE_ROOT` and actual 1.5 input documents:
 
 ```bash
-python3 -m dasops create --standard-release 1.5.0-beta.3 \
+python3 -m dasops create --standard-release 1.5.0-beta.4 \
   --from-suite "$SUITE_ROOT" --dest /path/to/new-product \
   --master-doc /path/to/master.md --headless-note /path/to/headless.md
 ```
 
-The CLI supports `1.5.0-beta.1`, `1.5.0-beta.2` and `1.5.0-beta.3` with
+The CLI supports `1.5.0-beta.1`, `1.5.0-beta.2`, `1.5.0-beta.3` and `1.5.0-beta.4` with
 matching fixed inputs. Existing projects keep their recorded
 edition. A mixed Suite, document, mirror or project state is rejected. The
 generated task table retains its existing six-column format. Game documents
