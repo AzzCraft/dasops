@@ -19,8 +19,8 @@ import subprocess
 import time
 import uuid
 
-VERSION = '1.2.2-beta.2'
-PYTHON_VERSIONS = {'1.2.0-beta.1': '1.2.0b1', '1.2.0-beta.2': '1.2.0b2', '1.2.1-beta.2': '1.2.1b2', '1.2.2-beta.2': '1.2.2b2', '1.2.3-beta.2': '1.2.3b2', '1.2.4-beta.2': '1.2.4b2'}
+VERSION = '1.2.0-beta.2'
+PYTHON_VERSIONS = {'1.2.0-beta.1': '1.2.0b1', '1.2.0-beta.2': '1.2.0b2', '1.2.1-beta.2': '1.2.1b2', '1.2.2-beta.2': '1.2.2b2'}
 SHA = re.compile(r'[0-9a-f]{64}\Z')
 COMMIT = re.compile(r'[0-9a-f]{40}\Z')
 

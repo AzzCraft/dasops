@@ -11,7 +11,6 @@ from datetime import date
 from pathlib import Path
 from typing import Optional
 from .identities import validate_id
-from .scaffold_v15 import SUPPORTED_EDITIONS
 
 
 def default_factory_root() -> Path:
@@ -252,7 +251,7 @@ def create_product_repo(
     change_empty: bool = False,
     runtime_commit: str | None = None,
 ) -> Path:
-    if standard_release in SUPPORTED_EDITIONS:
+    if standard_release in ("1.5.0-beta.1", "1.5.0-beta.2"):
         if runtime_commit is not None:
             raise ValueError("Standard 1.5 selects its runtime commit from Suite")
         from .scaffold_v15 import create

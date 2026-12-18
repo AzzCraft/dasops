@@ -1,8 +1,7 @@
 # dasops Factory
 
-The [1.2.4-beta.2 patch](https://github.com/AzzCraft/dasops/releases/tag/v1.2.4-beta.2)
-(Python package version `1.2.4b2`) reads DAS Standard 1.5.0-beta.4 and the three
-preceding editions. It retains the
+The [1.2.2-beta.2 patch](https://github.com/AzzCraft/dasops/releases/tag/v1.2.2-beta.2)
+(Python package version `1.2.2b2`) reads DAS Standard 1.5.0-beta.2 and historical Beta1 inputs. It retains the
 factory workflows below and adds controlled Standard adoption, authenticated
 governed operations and evidence-bound completion references. See
 [`dasops/protected/candidates/README.md`](dasops/protected/candidates/README.md)
@@ -43,8 +42,9 @@ After generation, you work in the **product repo** (not this factory repo).
 
 ### 1) Install
 
-If you are using DAS Suite, set `SUITE_ROOT` to your clean, cloned Suite
-repository. Keep the virtual environment outside that repository. Install from
+For Beta2, follow the [Suite quick start](https://github.com/AzzCraft/das-suite/blob/v1.2.2-beta.2/README.md#beta2-patch-quick-start)
+and set `SUITE_ROOT` to your clean Suite checkout. Keep the virtual environment
+outside that repository. Install from
 committed source archives so package build files do not enter the locked source
 workspaces; the temporary archives below can be removed after installation.
 
@@ -74,7 +74,7 @@ This installs the creator, not the product's Cadence runtime.
 If you are using this repo directly:
 
 ```bash
-git clone https://github.com/AzzCraft/dasops.git
+git clone --branch v1.2.2-beta.2 https://github.com/AzzCraft/dasops.git
 cd dasops
 FACTORY_ROOT="$(pwd)"
 python3 -m venv .venv
@@ -119,11 +119,11 @@ python3 -m pip install -r "$FACTORY_ROOT/requirements-gui.txt"
 python3 -m streamlit run "$FACTORY_ROOT/gui/app.py"
 ```
 
-For the latest patch in the GUI, explicitly select `1.5.0-beta.4` and enter
-the same fixed, synced `SUITE_ROOT` used by the CLI. All 1.5 selections use the
-same creation, document-profile checks, scaffold verification and pinned
-installation path. Each requires a matching Suite and Standard inputs.
-`1.4.0` retains the legacy path. GUI
+For Beta2 in the GUI, explicitly select `1.5.0-beta.2` and enter the same fixed,
+synced `SUITE_ROOT` used by the CLI. Both 1.5 selections use the same creation,
+document-profile checks, scaffold verification and pinned installation path.
+Select `1.5.0-beta.1` only with matching fixed Beta1 Standard inputs; selecting
+it does not relabel a Beta2 Suite. `1.4.0` retains the legacy path. GUI
 dependencies do not replace the DASOps installation. Full product verification
 still requires an explicit verification plan and actual product test reports.
 
@@ -220,13 +220,13 @@ Quickstart above, including installing its selected DASOps in the active venv.
 Use that same fixed `SUITE_ROOT` and actual 1.5 input documents:
 
 ```bash
-python3 -m dasops create --standard-release 1.5.0-beta.4 \
+python3 -m dasops create --standard-release 1.5.0-beta.2 \
   --from-suite "$SUITE_ROOT" --dest /path/to/new-product \
   --master-doc /path/to/master.md --headless-note /path/to/headless.md
 ```
 
-The CLI supports `1.5.0-beta.1`, `1.5.0-beta.2`, `1.5.0-beta.3` and `1.5.0-beta.4` with
-matching fixed inputs. Existing projects keep their recorded
+The CLI explicitly supports Beta1 and Beta2. Select `1.5.0-beta.1` only with
+matching fixed Beta1 Standard inputs; existing projects keep their recorded
 edition. A mixed Suite, document, mirror or project state is rejected. The
 generated task table retains its existing six-column format. Game documents
 ship with the selected Standard; file availability does not adopt Game rules
