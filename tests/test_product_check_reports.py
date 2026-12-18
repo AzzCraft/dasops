@@ -139,7 +139,11 @@ def test_product_check_plan_refuses_invalid_selection_before_execution(product, 
     assert not (product / '.cadence/out/product-checks').exists()
 
 
-@pytest.mark.parametrize('wrapper', ['<!--\n{}-->\n', '~~~~markdown\n{}~~~~\n', '````\n{}````\n'])
+@pytest.mark.parametrize('wrapper', [
+    '<!--\n{}-->\n', '~~~~markdown\n{}~~~~\n', '````\n{}````\n',
+    '<pre><code>\n{}</code></pre>\n', '<CODE class="example">\n{}</CODE>\n',
+    '<pre\n class="example">\n{}</pre>\n', '<code class="example"\n>\n{}</code>\n',
+])
 def test_only_visible_product_plan_can_run(product, wrapper):
     plan = product / PLAN
     active = plan.read_text()

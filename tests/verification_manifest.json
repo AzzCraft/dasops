@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.1.0",
-  "minimumCollectedTests": 1792,
+  "minimumCollectedTests": 1796,
   "publicTestPaths": [
     "tests/integration",
     "tests/bootstrap/test_adoption_prepare.py",

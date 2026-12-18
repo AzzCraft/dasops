@@ -498,9 +498,14 @@ def author_section(entry, source):
     return ''.join(selected)
 
 
+# The attributes and closing '>' may be on later lines. Match the tag name
+# boundary here and ignore the example until its matching end tag.
+_HTML_CODE_START = re.compile(r'<(pre|code)(?=\s|>|$)', re.IGNORECASE)
+
+
 def document_prose(text, *, product_blocks=None):
     """Visible Markdown for metadata, headings, pending fields and references."""
-    rows=[];fence=None;comment=False;code=None
+    rows=[];fence=None;hidden_end=None;code=None
     block_start = None
     lines = text.splitlines()
     for row, line in enumerate(lines):
@@ -512,16 +517,17 @@ def document_prose(text, *, product_blocks=None):
                     block_start = None
                 fence=None
             continue
-        if not comment and code is None and mark:
+        if hidden_end is None and code is None and mark:
             if product_blocks is not None and line.rstrip(' \t') == '```das-product-checks':
                 block_start = row + 1
             fence=mark[1];continue
         visible=[];index=0
         while index < len(line):
-            if comment:
-                end=line.find('-->',index)
-                if end < 0:break
-                comment=False;index=end+3
+            if hidden_end is not None:
+                end = hidden_end.search(line, index)
+                if end is None:break
+                hidden_end = None
+                index = end.end()
             elif line[index]=='`':
                 end=index+1
                 while end<len(line) and line[end]=='`':end+=1
@@ -532,7 +538,11 @@ def document_prose(text, *, product_blocks=None):
                     if re.search(r'(?<!`)'+re.escape(token)+r'(?!`)',remaining):code=token
                 visible.append(token);index=end
             elif code is None and line.startswith('<!--',index):
-                comment=True;index+=4
+                hidden_end = re.compile('-->')
+                index += 4
+            elif code is None and line[index] == '<' and (tag := _HTML_CODE_START.match(line, index)):
+                hidden_end = re.compile(r'</' + tag[1] + r'\s*>', re.IGNORECASE)
+                index = tag.end()
             else:
                 visible.append(line[index]);index+=1
         rows.append(''.join(visible))

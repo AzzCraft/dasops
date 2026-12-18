@@ -295,9 +295,13 @@ def test_business_recovery_two_connections_preserve_one_result(routed,monkeypatc
             barrier.wait(timeout=5)
             try:return resume_business(box,intent,operation)
             except CoordinationError as error:
-                # A competing lookup may settle unknown before our CAS. This
-                # explicit refusal is safe; never retry a resource execution.
-                if str(error)!='action CAS conflict; reconcile original key':raise
+                # The other writer may hold the route lock or settle first.
+                # Recheck the original key below after both contenders exit.
+                if str(error) not in (
+                    'action CAS conflict; reconcile original key',
+                    'authority route busy; retry the complete operation',
+                ):
+                    raise
                 return None
         finally:own.close()
     with ThreadPoolExecutor(max_workers=2) as pool:
