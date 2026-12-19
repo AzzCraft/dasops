@@ -43,6 +43,11 @@ After generation, you work in the **product repo** (not this factory repo).
 
 ### 1) Install
 
+If you opened this copy under `$SUITE_ROOT/src/dasops`, keep the Suite that
+installed it. For a fresh install, copy the commands from the
+[current Beta2 installation guide](https://github.com/AzzCraft/dasops/blob/main/README.md#1-install).
+Saved copies describe the Suite commit available when they were written.
+
 Start in a fresh directory. The [fixed Suite checkout](https://github.com/AzzCraft/das-suite/tree/6de16ecd1a62097514010c253ee825d101b40a5d)
 pairs Standard `1.5.0-beta.2` with its corrected requirement excerpts, Cadence
 OSS `1.2.0-beta.2` and DASOps `1.2.2-beta.2`. The original Suite tag selects

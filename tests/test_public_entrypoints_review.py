@@ -184,10 +184,11 @@ def test_gui_v15_uses_the_explicit_suite_for_creation_and_installation(tmp_path,
         def text_input(self, label, value="", **kwargs):
             if label == "Product repo output directory": return str(product)
             if label.startswith("Fixed synced Suite"): return " " + str(suite) + " " if has_suite else ""
-            if label == "DAS Suite path": return str(tmp_path / "unselected-suite")
-            if label == "Git base": return "https://example.invalid/unselected"
+            assert label not in ("DAS Suite path", "Git base", "Override org")
+            assert not label.startswith("Cadence commit")
             return value
         def checkbox(self, label, value=False, **kwargs):
+            assert not label.startswith(("Initialize git", "Overwrite", "Advanced: allow", "Use SSH"))
             return True if label == "Install Cadence under vendor/cadence" else value
         def file_uploader(self, label, **kwargs):
             uploads.append(label)
@@ -197,8 +198,8 @@ def test_gui_v15_uses_the_explicit_suite_for_creation_and_installation(tmp_path,
             if label == "DAS Standard release":
                 assert edition in options
                 return edition
-            return options[0]
-        def radio(self, *args, **kwargs): return "Clone from Git base"
+            pytest.fail(f"Unexpected source control: {label}")
+        def radio(self, label, **kwargs): pytest.fail(f"Unexpected source control: {label}")
         def button(self, *args, **kwargs): return True
         def error(self, text): errors.append(text)
         def exception(self, exc): raise exc
@@ -214,6 +215,7 @@ def test_gui_v15_uses_the_explicit_suite_for_creation_and_installation(tmp_path,
     def create(**kwargs):
         assert kwargs["standard_release"] == edition
         assert kwargs["from_suite"] == suite and kwargs["runtime_commit"] is None
+        assert kwargs["init_git"] and not kwargs["overwrite"]
         assert kwargs["ui_spec_path"] is None
         for field, label in (("master_doc_path", "Master Doc"), ("headless_note_path", "Headless Surface"),
                              ("context_pack_path", "Context Pack"), ("extension_manifest_path", "Local extensions")):
@@ -247,6 +249,68 @@ def test_gui_v15_uses_the_explicit_suite_for_creation_and_installation(tmp_path,
     else:
         assert errors == ["Select a fixed synced Suite workspace for Standard 1.5."]
         assert not product.exists() and not created and not verified and not installed
+
+
+def test_v15_manual_uses_the_example_change_plan():
+    from dasops.scaffold_v15 import product_manual
+    template = Path(__file__).resolve().parents[1] / "templates/das-product/docs/USER_MANUAL.md"
+    manual = product_manual(template.read_text(), ["docs/master_doc.md"], False)
+    assert "./scripts/verify --verification-plan openspec/changes/add-login/verification_plan.md\n" in manual
+    assert "\n./scripts/verify\n" not in manual
+
+
+def test_v15_prompts_and_launcher_use_the_active_change(tmp_path, monkeypatch, capsys):
+    from dasops import __main__ as cli
+    from dasops.scaffold_v15 import _adapt_verify_guidance
+
+    repo = copy_template_repo(str(tmp_path))
+    _adapt_verify_guidance(repo)
+    for role in ("worker", "orchestrator"):
+        monkeypatch.setattr(sys, "argv", ["dasops", "prompt", "--repo-root", str(repo),
+                                          "--role", role, "--change-id", "orders", "--task-id", "T-1", "--owner", "alice"])
+        assert cli.main() == 0
+        prompt = capsys.readouterr().out
+        assert "./scripts/verify --verification-plan openspec/changes/orders/verification_plan.md" in prompt
+        assert "`./scripts/verify`" not in prompt
+    script = (repo / "scripts/run_worker_codex.sh").read_text()
+    assert "./scripts/verify --verification-plan openspec/changes/$CHANGE_ID/verification_plan.md" in script
+    for name in ("AGENTS.override.md", ".codex/AGENTS.md", "CLAUDE.md", "docs/policies/AGENT_OPERATING_MODEL.md",
+                 "docs/guides/codex_multiworker.md", "docs/guides/dont_blame_ai.md", "BUILD_REQUIREMENTS.md"):
+        text = (repo / name).read_text()
+        assert "./scripts/verify --verification-plan openspec/changes/" in text
+        assert "`./scripts/verify`" not in text
+
+
+@pytest.mark.parametrize("v15", [True, False])
+def test_task_cli_prints_the_verification_command_for_this_product(tmp_path, monkeypatch, capsys, v15):
+    from dasops import __main__ as cli
+
+    repo = copy_template_repo(str(tmp_path))
+    if v15:
+        (repo / ".dasops-scaffold.json").write_text('{"standardRelease":"1.5.0-beta.2"}')
+    change = repo / "openspec/changes/orders"
+    change.mkdir()
+    (change / "tasks.md").write_text(
+        "| Task ID | Title | Owner | Status | Depends on | Verify gate |\n"
+        "|---|---|---|---|---|---|\n| T-1 | Invoice | - | TODO | - | python3 -V |\n")
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+    subprocess.run(["git", "-c", "user.name=fixture", "-c", "user.email=test@example.invalid",
+                    "commit", "-qm", "Task fixture"], cwd=repo, check=True)
+
+    def run(*args):
+        monkeypatch.setattr(sys, "argv", ["dasops", *args, "--repo-root", str(repo)])
+        assert cli.main() == 0
+        return capsys.readouterr().out.splitlines()
+
+    monkeypatch.setattr(cli, "run_doctor", lambda root: SimpleNamespace(
+        repo_root=root, repo_type="product", warnings=[], problems=[]))
+    assert ("  - Run ./scripts/verify --scope scaffold" if v15 else "  - Run ./scripts/verify") in run("doctor")
+    task = ["--change-id", "orders", "--task-id", "T-1", "--owner", "alice"]
+    expected = "  ./scripts/verify"
+    if v15:
+        expected += " --verification-plan openspec/changes/orders/verification_plan.md"
+    assert expected in run("start-task", *task, "--branch", "feat/orders", "--base", "HEAD", "--no-worktree")
+    assert expected in run("complete-task", *task)
 
 
 @pytest.mark.parametrize("defect", ["tasks-link", "lock-link", "owner", "zero-lease", "string-lease"])

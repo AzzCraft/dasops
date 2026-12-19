@@ -39,6 +39,15 @@ def _render_prompt(template: str, mapping: dict[str, str]) -> str:
     return out
 
 
+def _verify_hint(root: Path, change_id: str | None = None) -> str:
+    if not (root / ".dasops-scaffold.json").is_file():
+        return "./scripts/verify"
+    if not change_id:
+        return "./scripts/verify --scope scaffold"
+    plan = f"openspec/changes/{change_id}/verification_plan.md"
+    return f"./scripts/verify --verification-plan {shlex.quote(plan)}"
+
+
 def _run(cmd: list[str], cwd: Path) -> tuple[int, str]:
     """Run a command and capture combined stdout/stderr.
 
@@ -614,7 +623,7 @@ def main(argv=None) -> int:
         if report.repo_type == "product":
             print("\nNext steps (typical):")
             print("  - Read docs/USER_MANUAL.md")
-            print("  - Run ./scripts/verify")
+            print(f"  - Run {_verify_hint(report.repo_root)}")
             print("  - Create a change: dasops new-change --id <change-id> --intent \"...\"")
 
         if report.warnings:
@@ -1085,7 +1094,7 @@ def main(argv=None) -> int:
         print("- Status: DONE")
         print(f"- Lock:   {_fmt_rel(repo_root, lock_path)}")
         print("\nNext steps (recommended):")
-        print("  ./scripts/verify")
+        print(f"  {_verify_hint(repo_root, args.change_id)}")
         print("  " + shlex.join(["git", "add", "--", f"openspec/changes/{args.change_id}/tasks.md", f"openspec/changes/{args.change_id}/task_locks/{args.task_id}.lock"]))
         print("  " + shlex.join(["git", "commit", "-m", f"chore: complete {args.task_id}"]))
         print("  git push -u origin HEAD")
@@ -1282,7 +1291,7 @@ def main(argv=None) -> int:
         print("\nNext steps (copy/paste):")
         if not args.no_worktree:
             print(f"  cd {shlex.quote(str(worktree_dir))}")
-        print("  ./scripts/verify")
+        print(f"  {_verify_hint(repo_root, args.change_id)}")
         print("  " + shlex.join(["git", "add", "--", rel_tasks, rel_lock]))
         print("  " + shlex.join(["git", "commit", "-m", f"chore: claim {args.task_id}"]))
         print("  git push -u origin HEAD")

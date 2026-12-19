@@ -166,6 +166,13 @@ def test_product_plan_with_unterminated_second_block_is_rejected(product):
         scaffold.run_product_checks(product, PLAN)
 
 
+@pytest.mark.parametrize('prefix', ['Write a literal \\` here.', 'An unmatched ` in this paragraph.'])
+def test_inline_marker_cannot_hide_the_next_plan_block(product, prefix):
+    plan = product / PLAN
+    plan.write_text(prefix + '\n\n' + plan.read_text() + '\nSee `README.md`.\n')
+    assert _check(product)[0]['ok']
+
+
 def test_product_check_plan_requires_explicit_change_plan_and_ui_command(product):
     with pytest.raises(ValueError, match='verification-plan'): scaffold.run_product_checks(product, None)
     with pytest.raises(ValueError, match='UI and mixed'): scaffold.run_product_checks(product, PLAN, has_ui=True)
@@ -288,6 +295,40 @@ def _scenario(product):
         for case in cases:
             stream.write(f'- BDD case: `SCN-001` → `{case}`\n')
     return cases
+
+
+@pytest.mark.parametrize('indent', ['    ', '\t'])
+def test_indented_bdd_example_does_not_select_a_case(product, indent):
+    plan = product / PLAN
+    example = f'Example:\n\n{indent}- BDD case: `SCN-001` → `{CASE}`\n\n'
+    plan.write_text(example + plan.read_text())
+    assert scaffold.load_product_check_plan(product, PLAN)['scenarios'] == []
+    cases = _scenario(product)
+    plan.write_text(example + plan.read_text())
+    assert [item['case'] for item in scaffold.load_product_check_plan(product, PLAN)['scenarios']] == cases
+
+
+@pytest.mark.parametrize('attempts,expected', [
+    (['><failure/></testcase>', '/>'], 'failed'),
+    (['/>', '><failure/></testcase>'], 'failed'),
+    (['/>', '/>'], 'error'),
+    ([' status="unknown"/>'], 'unknown'),
+    ([' result="inconclusive"/>'], 'unknown'),
+])
+def test_invalid_junit_cannot_report_scenario_success(product, attempts, expected):
+    first, second = _scenario(product)
+    payload = '<testsuite>' + ''.join(
+        '<testcase classname="tests.test_domain" name="test_invoice_total[two]"' + attempt
+        for attempt in attempts
+    ) + '<testcase classname="tests.test_domain" name="test_invoice_total[three]"/></testsuite>'
+    _script(product, 'import os\nfrom pathlib import Path\nPath(os.environ["DAS_TEST_REPORT"]).write_text('
+            + repr(payload) + ')\n')
+    result, receipt = _check(product)
+    assert not result['ok'] and receipt['status'] == 'failed'
+    assert [item['execution'] for item in receipt['scenarios']] == [expected, 'passed']
+    if expected == 'unknown':
+        assert receipt['testcases'][0] == dict(id=first, status='unknown')
+        assert receipt['executedCaseIds'] == [second]
 
 
 def test_scenario_evidence_uses_expanded_identifiers_and_preserves_acceptance_boundary(product):
