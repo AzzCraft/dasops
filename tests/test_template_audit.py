@@ -30,8 +30,18 @@ class TemplateAuditTests(unittest.TestCase):
         prerequisites = readme.split("### 0) Prerequisites", 1)[1].split("### 1) Install", 1)[0]
         for tool in ("Linux", "Git 2.30", "Python 3.10", "Go 1.26.9"):
             self.assertIn(tool, prerequisites)
-        self.assertIn('git clone --branch v1.2.2-beta.2 https://github.com/AzzCraft/das-suite.git "$SUITE_ROOT"', readme)
-        self.assertIn('python3 -m dassuite report --workspace --repo-root "$SUITE_ROOT"', readme)
+        pin = "6de16ecd1a62097514010c253ee825d101b40a5d"
+        guide = readme.split("### 1) Install", 1)[1].split("#### Standard 1.4 only", 1)[0]
+        self.assertIn(f"https://github.com/AzzCraft/das-suite/tree/{pin}", guide)
+        self.assertNotIn("das-suite/blob/v1.2.2-beta.2", guide)
+        install = guide.split("```bash", 1)[1].split("```", 1)[0]
+        clone = 'git clone --no-checkout https://github.com/AzzCraft/das-suite.git "$SUITE_ROOT"'
+        checkout = f'git -C "$SUITE_ROOT" checkout --detach {pin}'
+        self.assertIn(clone, install)
+        self.assertIn(checkout, install)
+        self.assertLess(install.index(clone), install.index(checkout))
+        self.assertLess(install.index(checkout), install.index('git -C "$SUITE_ROOT" archive'))
+        self.assertIn('python3 -m dassuite report --workspace --repo-root "$SUITE_ROOT"', install)
         self.assertIn('--standard-release 1.5.0-beta.2', readme)
         self.assertIn('--from-suite "$SUITE_ROOT"', readme)
 
