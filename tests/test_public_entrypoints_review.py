@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -257,6 +258,7 @@ def test_v15_manual_uses_the_example_change_plan():
     manual = product_manual(template.read_text(), ["docs/master_doc.md"], False)
     assert "./scripts/verify --verification-plan openspec/changes/add-login/verification_plan.md\n" in manual
     assert "\n./scripts/verify\n" not in manual
+    assert manual.index('./scripts/install_cadence_vendor.sh --from-suite "$SUITE_ROOT"') < manual.index("./scripts/run_worker_codex.sh add-login")
 
 
 def test_v15_prompts_and_launcher_use_the_active_change(tmp_path, monkeypatch, capsys):
@@ -282,7 +284,8 @@ def test_v15_prompts_and_launcher_use_the_active_change(tmp_path, monkeypatch, c
 
 
 @pytest.mark.parametrize("v15", [True, False])
-def test_task_cli_prints_the_verification_command_for_this_product(tmp_path, monkeypatch, capsys, v15):
+@pytest.mark.parametrize("worktree", [True, False])
+def test_task_cli_prints_the_verification_command_for_this_product(tmp_path, monkeypatch, capsys, v15, worktree):
     from dasops import __main__ as cli
 
     repo = copy_template_repo(str(tmp_path))
@@ -309,8 +312,66 @@ def test_task_cli_prints_the_verification_command_for_this_product(tmp_path, mon
     expected = "  ./scripts/verify"
     if v15:
         expected += " --verification-plan openspec/changes/orders/verification_plan.md"
-    assert expected in run("start-task", *task, "--branch", "feat/orders", "--base", "HEAD", "--no-worktree")
+    worker = tmp_path / "worker"
+    location = ["--worktree", str(worker)] if worktree else ["--no-worktree"]
+    steps = run("start-task", *task, "--branch", "feat/orders", "--base", "HEAD", *location)
+    assert expected in steps
+    install = '  ./scripts/install_cadence_vendor.sh --from-suite "$SUITE_ROOT"'
+    if v15 and worktree:
+        assert steps.index("  cd " + shlex.quote(str(worker))) < steps.index(install) < steps.index(expected)
+    else:
+        assert install not in steps
+    if worktree:
+        repo = worker
     assert expected in run("complete-task", *task)
+
+
+@pytest.mark.parametrize("committed", [True, False])
+def test_release_instructions_leave_no_stale_lock_in_a_fresh_clone(tmp_path, monkeypatch, capsys, committed):
+    from dasops import __main__ as cli
+    from dasops.locks import claim_task
+
+    repo = copy_template_repo(str(tmp_path))
+    change = repo / "openspec/changes/orders"
+    change.mkdir()
+    (change / "tasks.md").write_text(
+        "| Task ID | Title | Owner | Status | Depends on | Verify gate |\n"
+        "|---|---|---|---|---|---|\n"
+        "| T-1 | Invoice | - | TODO | - | python3 -V |\n"
+        "| T-2 | Receipt | - | TODO | - | python3 -V |\n")
+    task = dict(change_id="orders", task_id="T-1", owner="alice")
+    lock = claim_task(repo_root=repo, **task)
+    commit = ["git", "-c", "user.name=fixture", "-c", "user.email=test@example.invalid", "commit", "-qm"]
+    if committed:
+        subprocess.run(["git", "add", "--", str(change / "tasks.md"), str(lock)], cwd=repo, check=True)
+        subprocess.run([*commit, "Claim"], cwd=repo, check=True)
+    monkeypatch.setattr(sys, "argv", ["dasops", "release-task", "--repo-root", str(repo),
+                                     "--change-id", "orders", "--task-id", "T-1", "--owner", "alice"])
+    assert cli.main() == 0
+    add = next(line for line in capsys.readouterr().out.splitlines() if line.startswith("  git add "))
+    subprocess.run(shlex.split(add), cwd=repo, check=True)
+    subprocess.run([*commit, "Release"], cwd=repo, check=True)
+    fresh = tmp_path / "fresh"
+    subprocess.run(["git", "clone", "-q", "--local", str(repo), str(fresh)], check=True)
+    assert not (fresh / lock.relative_to(repo)).exists()
+    claim_task(repo_root=fresh, change_id="orders", task_id="T-2", owner="bob")
+
+
+def test_audit_checks_the_registered_ui_spec_path(tmp_path):
+    from dasops.adopt import audit_repo
+
+    repo = copy_template_repo(str(tmp_path))
+    alias = "docs/ui_spec_appendix.md"
+    state = {"interactionProfile": "standard_ui", "documents": {"ui_spec": alias}}
+    (repo / ".dasops-scaffold.json").write_text(json.dumps(state))
+    default = repo / "docs/ui_spec.md"
+    default.rename(repo / alias)
+    assert not audit_repo(repo).findings
+    (repo / alias).rename(default)
+    assert f"missing {alias}" in audit_repo(repo).findings
+    state["documents"]["ui_spec"] = "README.md"
+    (repo / ".dasops-scaffold.json").write_text(json.dumps(state))
+    assert audit_repo(repo).findings
 
 
 @pytest.mark.parametrize("defect", ["tasks-link", "lock-link", "owner", "zero-lease", "string-lease"])

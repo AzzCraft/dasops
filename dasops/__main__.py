@@ -1133,7 +1133,11 @@ def main(argv=None) -> int:
         print(f"- Status set to:   {args.status}")
         print(f"- Removed lock:    {_fmt_rel(repo_root, lock_path)}")
         print("\nNext steps (recommended):")
-        print("  " + shlex.join(["git", "add", "--", f"openspec/changes/{args.change_id}/tasks.md"]))
+        paths = [f"openspec/changes/{args.change_id}/tasks.md"]
+        rel_lock = payload["lockRemoved"]
+        if _run(["git", "ls-files", "--error-unmatch", "--", rel_lock], cwd=repo_root)[0] == 0:
+            paths.append(rel_lock)
+        print("  " + shlex.join(["git", "add", "--", *paths]))
         print("  " + shlex.join(["git", "commit", "-m", f"chore: release {args.task_id}"]))
         print("  git push -u origin HEAD")
 
@@ -1291,7 +1295,10 @@ def main(argv=None) -> int:
         print("\nNext steps (copy/paste):")
         if not args.no_worktree:
             print(f"  cd {shlex.quote(str(worktree_dir))}")
-        print(f"  {_verify_hint(repo_root, args.change_id)}")
+            if (worktree_dir / ".dasops-scaffold.json").is_file():
+                print("  # Set SUITE_ROOT to the absolute path of the same synced Suite.")
+                print('  ./scripts/install_cadence_vendor.sh --from-suite "$SUITE_ROOT"')
+        print(f"  {_verify_hint(worktree_dir, args.change_id)}")
         print("  " + shlex.join(["git", "add", "--", rel_tasks, rel_lock]))
         print("  " + shlex.join(["git", "commit", "-m", f"chore: claim {args.task_id}"]))
         print("  git push -u origin HEAD")
