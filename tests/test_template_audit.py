@@ -32,6 +32,7 @@ class TemplateAuditTests(unittest.TestCase):
             self.assertIn(tool, prerequisites)
         pin = "6de16ecd1a62097514010c253ee825d101b40a5d"
         guide = readme.split("### 1) Install", 1)[1].split("#### Standard 1.4 only", 1)[0]
+        self.assertIn("https://github.com/AzzCraft/dasops/blob/main/README.md#1-install", guide.split("```bash", 1)[0])
         self.assertIn(f"https://github.com/AzzCraft/das-suite/tree/{pin}", guide)
         self.assertNotIn("das-suite/blob/v1.2.2-beta.2", guide)
         install = guide.split("```bash", 1)[1].split("```", 1)[0]

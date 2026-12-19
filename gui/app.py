@@ -67,32 +67,46 @@ This physical isolation prevents AI agents from accidentally running/modifying t
         help="Use this when you want OpenSpec OPSX / IDE agent to generate artifacts from templates on demand.",
     )
 
-    st.subheader("Options")
-    init_git = st.checkbox("Initialize git repo (git init)", value=True)
-    overwrite = st.checkbox("Overwrite non-empty destination (DANGEROUS)", value=False)
-    allow_inside_factory = st.checkbox(
-        "Advanced: allow creating product repo inside the factory folder (NOT recommended)",
-        value=False,
-    )
+    if is_v15:
+        init_git, overwrite, allow_inside_factory = True, False, False
+        st.caption("Use a new or empty folder outside the factory and Suite. Git is initialized automatically.")
+    else:
+        st.subheader("Options")
+        init_git = st.checkbox("Initialize git repo (git init)", value=True)
+        overwrite = st.checkbox("Overwrite non-empty destination (DANGEROUS)", value=False)
+        allow_inside_factory = st.checkbox(
+            "Advanced: allow creating product repo inside the factory folder (NOT recommended)",
+            value=False,
+        )
 
     st.subheader("Optional: vendor Cadence")
     install_cadence = st.checkbox("Install Cadence under vendor/cadence", value=False)
-    cadence_tier = st.selectbox("Cadence tier", options=list(SUPPORTED_PUBLIC_TIERS), index=0)
-    cadence_source_mode = st.radio(
-        "Cadence source",
-        options=["From DAS Suite", "Clone from Git base"],
-        index=0,
-        horizontal=True,
-    )
-    cadence_suite_path = st.text_input("DAS Suite path", value="")
-    cadence_git_base = st.text_input(
-        "Git base",
-        value="",
-        help="Leave empty unless you want clone-based install from a real Git base such as https://github.com/acme.",
-    )
-    cadence_org = st.text_input("Override org", value="")
-    cadence_ssh = st.checkbox("Use SSH Git URLs", value=False)
-    cadence_commit = st.text_input("Cadence commit (full 40-character SHA, required for 1.4 installation)", value="") if standard_release == "1.4.0" else None
+    if is_v15:
+        st.caption("Cadence uses the fixed Suite workspace selected above.")
+        cadence_commit = None
+        source = dict(tier="oss", from_suite=selected_suite.strip())
+    else:
+        cadence_tier = st.selectbox("Cadence tier", options=list(SUPPORTED_PUBLIC_TIERS), index=0)
+        cadence_source_mode = st.radio(
+            "Cadence source",
+            options=["From DAS Suite", "Clone from Git base"],
+            index=0,
+            horizontal=True,
+        )
+        cadence_suite_path = st.text_input("DAS Suite path", value="")
+        cadence_git_base = st.text_input(
+            "Git base",
+            value="",
+            help="Leave empty unless you want clone-based install from a real Git base such as https://github.com/acme.",
+        )
+        cadence_org = st.text_input("Override org", value="")
+        cadence_ssh = st.checkbox("Use SSH Git URLs", value=False)
+        cadence_commit = st.text_input("Cadence commit (full 40-character SHA, required for 1.4 installation)", value="").strip()
+        if cadence_source_mode == "From DAS Suite":
+            source = dict(tier=cadence_tier, from_suite=cadence_suite_path.strip())
+        else:
+            source = dict(tier=cadence_tier, git_base=cadence_git_base.strip(),
+                          org=cadence_org.strip() or None, use_ssh=cadence_ssh)
 
     if st.button("Create product repo"):
         if not dest.strip():
@@ -112,8 +126,7 @@ This physical isolation prevents AI agents from accidentally running/modifying t
         if dest_path == factory_root or dest_path.is_relative_to(factory_root):
             if not allow_inside_factory:
                 st.error(
-                    "Refusing to create a product repo inside the factory repo. "
-                    "Choose a different destination (recommended), or enable the Advanced override checkbox."
+                    "Choose a product directory outside the factory."
                 )
                 return
 
@@ -121,13 +134,7 @@ This physical isolation prevents AI agents from accidentally running/modifying t
         if install_cadence:
             try:
                 vendor_cmd = build_install_cadence_command(
-                    commit=cadence_commit.strip() if cadence_commit is not None else None,
-                    standard_release=standard_release,
-                    tier=cadence_tier,
-                    from_suite=selected_suite.strip() if is_v15 else (cadence_suite_path.strip() if cadence_source_mode == "From DAS Suite" else None),
-                    git_base=cadence_git_base.strip() if standard_release == "1.4.0" and cadence_source_mode == "Clone from Git base" else None,
-                    org=(cadence_org.strip() or None) if standard_release == "1.4.0" and cadence_source_mode == "Clone from Git base" else None,
-                    use_ssh=cadence_ssh if standard_release == "1.4.0" and cadence_source_mode == "Clone from Git base" else False,
+                    commit=cadence_commit, standard_release=standard_release, **source
                 )
             except ValueError as exc:
                 st.error(str(exc))
@@ -140,7 +147,7 @@ This physical isolation prevents AI agents from accidentally running/modifying t
             context_path = _write_temp_bytes("context", context_file.getvalue()) if context_file else None
             extension_path = _write_temp_bytes("extension", extension_file.getvalue()) if extension_file else None
             out = create_product_repo(
-                runtime_commit=cadence_commit.strip() if install_cadence and standard_release == "1.4.0" else None,
+                runtime_commit=cadence_commit if install_cadence else None,
                 factory_root=factory_root,
                 dest_dir=dest_path,
                 master_doc_path=master_path,

@@ -124,6 +124,34 @@ def check_extension_manifest(data, schema_path, schema=None, *, edition=EDITION)
         raise ValueError('example extension is not a project fact')
 
 
+def _plan_command(change_id):
+    return f'./scripts/verify --verification-plan openspec/changes/{change_id}/verification_plan.md'
+
+
+def _adapt_verify_guidance(staged):
+    for name, old_claim in (
+        ('AGENTS.override.md', '`./scripts/verify` enforces these rules; if it fails, fix the layout.'),
+        ('docs/policies/AGENT_OPERATING_MODEL.md', '`./scripts/verify` includes a deterministic layout check and will fail the build if it finds stray files.'),
+    ):
+        guidance = staged/name
+        guidance.write_text(guidance.read_text().replace(old_claim,
+            '`./scripts/verify --scope scaffold` checks the generated structure. '
+            'It does not scan for stray task plans or legacy delta folders. '
+            'Review these path rules explicitly; a verify pass does not prove them.'))
+    # Prompts and the launcher know the active change. Static examples use
+    # their own change IDs, never the one used when creating this project.
+    for name, example in (
+        ('prompts/worker.md', '{{CHANGE_ID}}'), ('prompts/orchestrator.md', '{{CHANGE_ID}}'),
+        ('scripts/run_worker_codex.sh', '$CHANGE_ID'), ('docs/guides/codex_multiworker.md', 'initial'),
+        ('docs/guides/dont_blame_ai.md', 'your-change'), ('docs/policies/AGENT_OPERATING_MODEL.md', 'your-change'),
+        ('AGENTS.override.md', 'your-change'), ('.codex/AGENTS.md', 'your-change'),
+        ('CLAUDE.md', 'your-change'), ('BUILD_REQUIREMENTS.md', 'your-change'),
+    ):
+        guidance = staged/name
+        text = guidance.read_text().replace('Run baseline: `./scripts/verify`', 'Run baseline: `./scripts/verify --scope scaffold`')
+        guidance.write_text(re.sub(r'\./scripts/verify(?=[`"]|$)', _plan_command(example), text, flags=re.M))
+
+
 def product_manual(template, document_paths, has_extensions, *, edition=EDITION):
     """Keep shared workflow guidance, with this product's paths and 1.5 commands."""
     before, marker, rest = template.partition('- System truth\n')
@@ -131,6 +159,7 @@ def product_manual(template, document_paths, has_extensions, *, edition=EDITION)
     shared, cadence_marker, _ = rest.partition('Section 5. Cadence integration\n')
     if not (marker and change_marker and cadence_marker):
         raise ValueError('product manual template sections are missing')
+    shared = shared.replace('\n./scripts/verify\n', '\n' + _plan_command('add-login') + '\n')
     paths = [*document_paths, 'STANDARD_REF.md', 'tooling_lock.json']
     if has_extensions:
         paths.append('local_extension_manifest.json')
@@ -540,13 +569,17 @@ def document_prose(text, *, product_blocks=None):
                     block_start = None
                 fence=None
             continue
+        if not line.strip():
+            code = None  # Inline code cannot span a paragraph break.
         if hidden_until <= start and code is None and mark:
             if product_blocks is not None and line.rstrip(' \t') == '```das-product-checks':
                 block_start = row + 1
             fence=mark[1];continue
         visible=[];index=max(0, hidden_until - start)
         while index < len(line):
-            if line[index]=='`':
+            if code is None and line.startswith(('\\\\', '\\`'), index):
+                visible.append(line[index:index+2]);index+=2
+            elif line[index]=='`':
                 end=index+1
                 while end<len(line) and line[end]=='`':end+=1
                 token=line[index:end]
@@ -857,12 +890,13 @@ def create(*, factory_root, dest_dir, master_doc_path, ui_spec_path=None,
             for guidance in staged.rglob('*.md'):
                 guidance.write_text(guidance.read_text().replace('docs/ui_spec.md','docs/headless_surface_note.md'))
         delta=staged/'openspec/schemas/das-standard/templates/master_doc_delta.md'
-        delta_text = delta.read_text().replace('./scripts/verify --mode backend','./scripts/verify')
+        delta_text = delta.read_text().replace('./scripts/verify --mode backend', _plan_command('your-change'))
         if edition == '1.5.0-beta.2':
             delta_text += ('\nFor changed claims, link the owning Module Doc or Master record '
                            'and the selected verification plan (Standard guide '
                            '`guides/domain-behavior-and-reuse.md` §§17–22).\n')
         delta.write_text(delta_text)
+        _adapt_verify_guidance(staged)
         (staged / 'docs/ui_spec.md').unlink(missing_ok=True)
         (staged / 'local_extension_manifest.json').unlink(missing_ok=True)
         # Adapt remaining factory-owned path mentions before importing user bytes.
@@ -903,15 +937,6 @@ installation. See [the product manual](../docs/USER_MANUAL.md) for prerequisites
 identity checks, failure recovery and the finite verification scope.
 The canonical Standard entry remains STANDARD_REF.md.
 ''')
-        for name, old_claim in (
-            ('AGENTS.override.md', '`./scripts/verify` enforces these rules; if it fails, fix the layout.'),
-            ('docs/policies/AGENT_OPERATING_MODEL.md', '`./scripts/verify` includes a deterministic layout check and will fail the build if it finds stray files.'),
-        ):
-            guidance = staged/name
-            guidance.write_text(guidance.read_text().replace(old_claim,
-                '`./scripts/verify` checks the documented scaffold and configured execution scope; '
-                'it does not scan for stray task plans or legacy delta folders. '
-                'Review these path rules explicitly; a verify pass does not prove them.'))
         ci = staged/'.github/workflows/ci.yml'
         selected_plan = 'openspec/changes/'+(change_id or 'your-change')+'/verification_plan.md'
         ci.write_text(ci.read_text().replace('          persist-credentials: false\n',
@@ -1170,7 +1195,8 @@ def selected_scenario_cases(text):
     """Read explicit prose rows outside examples, leaving v1 JSON unchanged."""
     selected = []
     for line in document_prose(text).splitlines():
-        if not re.match(r'^\s*-\s+BDD case\b', line):
+        # A top-level Markdown list marker can have at most three leading spaces.
+        if not re.match(r'^ {0,3}-\s+BDD case\b', line):
             continue
         match = re.fullmatch(r'\s*-\s+BDD case:\s*`([^`]+)`\s*(?:→|->)\s*`([^`]+)`\s*', line)
         if not match:
@@ -1200,7 +1226,13 @@ def scenario_selection(root, text, checks):
 
 
 def _scenario_results(bindings, record):
-    observed = {case['id']: case['status'] for case in record.get('testcases', [])}
+    observed = {}
+    for case in record.get('testcases', []):
+        key, status = case['id'], case['status']
+        if key in observed:
+            # Duplicate reports are invalid. Preserve an assertion failure in either order.
+            status = 'failed' if 'failed' in (observed[key], status) else 'error'
+        observed[key] = status
     return [dict(**item, execution=observed.get(item['case'], 'not_run'), acceptance='not_evaluated')
             for item in bindings if item['check'] == record['id']]
 
@@ -1297,9 +1329,11 @@ def read_product_test_report(path, required_tests):
             elif declared in {'failed','failure','error','timeout','aborted'}:
                 status='error' if declared=='error' else 'failed';problems.append('testcase declares failure or error: '+identifier)
             elif declared not in {'run','passed','pass','success','successful','completed','complete','ok'}:
+                if status == 'passed':
+                    status = 'unknown'
                 problems.append('unsupported testcase '+attribute+': '+identifier)
         cases.append(dict(id=identifier,status=status))
-    executed=[case['id'] for case in cases if case['status'] not in {'skipped','not_run'}]
+    executed=[case['id'] for case in cases if case['status'] in {'passed','failed','error'}]
     if not executed:problems.append('JUnit report contains zero executed testcases')
     for required in required_tests:
         selected=[case for case in cases if case['id']==required]
