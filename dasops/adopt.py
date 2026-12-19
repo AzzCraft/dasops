@@ -398,7 +398,7 @@ def audit_repo(repo_root: Path) -> AuditResult:
     # A generated headless product has its own declared surface. Never infer
     # headlessness from absence of a UI spec in an arbitrary legacy repository.
     if (repo_root / '.dasops-scaffold.json').exists():
-        from .scaffold_v15 import STATE, bounded_input, load, local, metadata
+        from .scaffold_v15 import DOCUMENT_PATHS, STATE, bounded_input, load, local, metadata
         try:
             state = load(local(repo_root, STATE))
             docs = state['documents']
@@ -408,6 +408,12 @@ def audit_repo(repo_root: Path) -> AuditResult:
                     and metadata(master.decode())['Interaction profile'] == 'headless'):
                 required = {**REQUIRED_PATHS, 'docs/headless_surface_note.md': 'file'}
                 del required['docs/ui_spec.md']
+            elif 'ui_spec' in docs:
+                ui_spec = docs['ui_spec']
+                if ui_spec not in DOCUMENT_PATHS['ui_spec']:
+                    raise ValueError('unsupported UI spec path')
+                required = REQUIRED_PATHS.copy()
+                required[ui_spec] = required.pop('docs/ui_spec.md')
         except (OSError, ValueError, KeyError, TypeError, RuntimeError):
             findings.append('invalid scaffold surface declaration')
     for rel, expected_kind in required.items():

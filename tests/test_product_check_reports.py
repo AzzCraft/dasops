@@ -192,6 +192,21 @@ def _xml(body='', **attributes):
     return '<testsuite><testcase classname="tests.test_domain" name="test_invoice_total"' + attrs + '>' + body + '</testcase></testsuite>'
 
 
+@pytest.mark.parametrize('attribute', ['status', 'result'])
+@pytest.mark.parametrize('body', ['', '<skipped/>'])
+def test_optional_skip_is_counted_once_and_never_executes(tmp_path, attribute, body):
+    report = tmp_path / 'junit.xml'
+    optional = f'<testcase classname="db" name="gateway" {attribute}="skipped">{body}</testcase>'
+    xml = _xml().replace('<testsuite>', '<testsuite tests="2" skipped="1">').replace('</testsuite>', optional + '</testsuite>')
+    report.write_text(xml)
+    result = scaffold.read_product_test_report(report, [CASE])
+    assert not result['problems'] and result['executedCaseIds'] == [CASE]
+    assert result['testcases'][1]['status'] == 'skipped'
+    assert 'required testcase skipped: db::gateway' in scaffold.read_product_test_report(report, [CASE, 'db::gateway'])['problems']
+    report.write_text(xml.replace('skipped="1"', 'skipped="0"'))
+    assert 'JUnit skipped count differs from testcase nodes' in scaffold.read_product_test_report(report, [CASE])['problems']
+
+
 @pytest.mark.parametrize('payload,problem', [
     ('<testsuite tests="4" failures="0"/>', 'zero testcase'),
     ('<testsuite><testcase classname="different" name="case"/></testsuite>', 'required testcase missing'),
@@ -259,6 +274,37 @@ def test_product_check_rejects_source_edit_after_a_real_pass(product, initial):
     assert receipt['sourceDirty'] == (initial != 'clean')
     assert receipt['sourceAfter']['sourceDirty']
     assert receipt['reportDigest'] == scaffold.digest((product / receipt['reportPath']).read_bytes())
+
+
+@pytest.mark.parametrize('between', ['unchanged', 'edit', 'commit'])
+def test_product_checks_require_the_same_source_between_commands(product, monkeypatch, between):
+    _plan(product, [dict(id='orders', area='business', command='scripts/verify-orders', requiredTests=[CASE]),
+                    dict(id='later', area='database', command='scripts/later', requiredTests=['db::test_commit'])])
+    xml = '<testsuite><testcase classname="db" name="test_commit"/></testsuite>'
+    _script(product, 'import os\nfrom pathlib import Path\nPath(os.environ["DAS_TEST_REPORT"]).write_text(' + repr(xml) + ')\n', 'later')
+    source = product / 'orders.py'
+    source.write_text(source.read_text() + '# first edit\n')
+    write_json = scaffold.write_json
+
+    def after_receipt(path, record):
+        write_json(path, record)
+        if record['id'] == 'orders':
+            if between == 'edit':
+                source.write_text(source.read_text().replace(' - discount_cents', ''))
+            elif between == 'commit':
+                _git(product, '-c', 'user.name=fixture', '-c', 'user.email=fixture@example.invalid',
+                     'commit', '--allow-empty', '-qm', 'move HEAD')
+
+    monkeypatch.setattr(scaffold, 'write_json', after_receipt)
+    result, first = _check(product)
+    assert first['status'] == 'passed' and first['sourceDirty']
+    second = result['checks'][1]
+    assert json.loads((product / second['receiptPath']).read_text()) == second
+    if between == 'unchanged':
+        assert result['ok'] and second['status'] == 'passed'
+    else:
+        assert not result['ok'] and second['status'] == 'failed'
+        assert second['exitCode'] is None and 'source inputs changed between' in second['problem']
 
 
 def test_product_check_preserves_nonzero_logs_and_stops_later_checks(product):

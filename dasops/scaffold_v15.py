@@ -159,6 +159,11 @@ def product_manual(template, document_paths, has_extensions, *, edition=EDITION)
     shared, cadence_marker, _ = rest.partition('Section 5. Cadence integration\n')
     if not (marker and change_marker and cadence_marker):
         raise ValueError('product manual template sections are missing')
+    shared = shared.replace('Inside the worktree:', (
+        'Git does not copy the ignored Cadence runtime into a new worktree. '
+        'Inside it, set `SUITE_ROOT` to the absolute path of the same synced Suite '
+        'and run `./scripts/install_cadence_vendor.sh --from-suite "$SUITE_ROOT"` '
+        'before starting the worker.'))
     shared = shared.replace('\n./scripts/verify\n', '\n' + _plan_command('add-login') + '\n')
     paths = [*document_paths, 'STANDARD_REF.md', 'tooling_lock.json']
     if has_extensions:
@@ -1308,7 +1313,7 @@ def read_product_test_report(path, required_tests):
             nodes.append(element)
     if not nodes:raise ValueError('JUnit report contains zero testcase nodes')
     if len(nodes)>PRODUCT_CASE_LIMIT:raise ValueError('JUnit report exceeds testcase limit')
-    cases=[];seen=set();problems=[]
+    cases=[];seen=set();problems=[];skipped=set()
     for node in nodes:
         classname=node.get('classname','');name=node.get('name','')
         if not classname.strip() or not name.strip():raise ValueError('JUnit testcase requires classname and name')
@@ -1324,7 +1329,10 @@ def read_product_test_report(path, required_tests):
         for attribute in ('status','result'):
             if attribute not in node.attrib:continue
             declared=re.sub(r'[\s_-]','',node.attrib[attribute].lower())
-            if declared in {'notrun','notexecuted','suppressed','disabled','ignored','pending','cancelled','skipped'}:
+            if declared == 'skipped':
+                if status == 'passed':
+                    status = 'skipped'
+            elif declared in {'notrun','notexecuted','suppressed','disabled','ignored','pending','cancelled'}:
                 status='not_run';problems.append('testcase explicitly not executed: '+identifier)
             elif declared in {'failed','failure','error','timeout','aborted'}:
                 status='error' if declared=='error' else 'failed';problems.append('testcase declares failure or error: '+identifier)
@@ -1332,6 +1340,8 @@ def read_product_test_report(path, required_tests):
                 if status == 'passed':
                     status = 'unknown'
                 problems.append('unsupported testcase '+attribute+': '+identifier)
+        if status == 'skipped':
+            skipped.add(node)
         cases.append(dict(id=identifier,status=status))
     executed=[case['id'] for case in cases if case['status'] in {'passed','failed','error'}]
     if not executed:problems.append('JUnit report contains zero executed testcases')
@@ -1344,8 +1354,8 @@ def read_product_test_report(path, required_tests):
     for suite in document.iter():
         if tag(suite) not in {'testsuite','testsuites'}:continue
         members=[node for node in suite.iter() if tag(node)=='testcase']
-        observed={'tests':len(members)}
-        for outcome,attribute in [('failure','failures'),('error','errors'),('skipped','skipped')]:
+        observed={'tests':len(members), 'skipped':sum(node in skipped for node in members)}
+        for outcome,attribute in [('failure','failures'),('error','errors')]:
             observed[attribute]=sum(any(tag(child)==outcome for child in node) for node in members)
         for key,count in observed.items():
             if key in suite.attrib and (not re.fullmatch(r'[0-9]+',suite.attrib[key]) or int(suite.attrib[key])!=count):
@@ -1374,7 +1384,7 @@ def product_source_facts(root):
                 sourceChangesDigest='sha256:' + changes.hexdigest())
 
 
-def _run_product_check(root, check, plan, seen_cases):
+def _run_product_check(root, check, plan, seen_cases, expected_source=None):
     # Existing .cadence/out exclusion is part of generated products. Never add
     # evidence to source or silently change a consumer's ignore policy here.
     try:git(root,'check-ignore','--no-index','-q','.cadence/out/product-checks/probe')
@@ -1389,7 +1399,10 @@ def _run_product_check(root, check, plan, seen_cases):
                 stderrPath=relative+'/stderr.log',receiptPath=relative+'/result.json',
                 startedAt=datetime.now(timezone.utc).isoformat(),exitCode=None)
     try:
-        record.update(product_source_facts(root))
+        source = product_source_facts(root)
+        record.update(source)
+        if expected_source is not None and source != expected_source:
+            raise ValueError('source inputs changed between product checks')
         if digest(bounded_input(local(root,plan['path']),PRODUCT_PLAN_LIMIT))!=plan['digest']:
             raise ValueError('selected verification plan changed before execution')
         command=local(root,check['command']);record['commandDigest']=digest(read(command))
@@ -1453,7 +1466,8 @@ def run_product_checks(root, verification_plan, *, has_ui=False):
                                 status='not_run',command=check['command'],qualification=False))
             results[-1]['scenarios'] = _scenario_results(plan['scenarios'], results[-1])
             continue
-        result=_run_product_check(root,check,plan,seen);results.append(result)
+        expected_source = results[0]['sourceAfter'] if results else None
+        result=_run_product_check(root,check,plan,seen,expected_source);results.append(result)
         seen.update(result.get('executedCaseIds',[]))
     return dict(ok=all(item['status']=='passed' for item in results),checks=results,
                 verificationPlan=plan['path'],planDigest=plan['digest'],qualification=False)
