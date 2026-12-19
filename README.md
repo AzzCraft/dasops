@@ -35,21 +35,27 @@ After generation, you work in the **product repo** (not this factory repo).
 
 ### 0) Prerequisites
 
-- Git
-- Python 3.10+
-- (Recommended) VS Code
-- (Workers) Codex CLI (OpenAI)
+- For Beta2 project creation (CLI or GUI), use Linux with Bash, Git 2.30+
+  and Python 3.10+ with `venv` and `pip`. The destination filesystem must
+  support Linux `renameat2` for atomic project creation.
+- To install the Cadence runtime, put a Go 1.26.9 or newer toolchain on
+  `PATH`. The installer builds the pinned source locally. You can create a
+  project and run `./scripts/verify --scope scaffold` without Go.
+- Install the [GUI dependencies](#3-create-a-new-product-repo-gui) only for
+  Streamlit. The Codex worker loop separately requires the Codex CLI.
 
 ### 1) Install
 
-For Beta2, follow the [Suite quick start](https://github.com/AzzCraft/das-suite/blob/v1.2.2-beta.2/README.md#beta2-patch-quick-start)
-and set `SUITE_ROOT` to your clean Suite checkout. Keep the virtual environment
-outside that repository. Install from
-committed source archives so package build files do not enter the locked source
-workspaces; the temporary archives below can be removed after installation.
+For Beta2, use [Suite v1.2.2-beta.2](https://github.com/AzzCraft/das-suite/blob/v1.2.2-beta.2/README.md#beta2-patch-quick-start).
+It selects DASOps `1.2.2-beta.2`, Standard `1.5.0-beta.2` and Cadence OSS
+`1.2.0-beta.2`. Creation records the Suite Git commit, so a source ZIP is
+insufficient. If you already cloned this tag, set `SUITE_ROOT` to its absolute
+path and skip the clone. Keep the virtual environment and temporary build
+archives outside the checkout so the pinned sources stay clean.
 
 ```bash
-SUITE_ROOT=/absolute/path/to/das-suite
+SUITE_ROOT="$PWD/das-suite"
+git clone --branch v1.2.2-beta.2 https://github.com/AzzCraft/das-suite.git "$SUITE_ROOT"
 DASOPS_VENV="$HOME/.venvs/dasops-suite"
 python3 -m venv "$DASOPS_VENV"
 . "$DASOPS_VENV/bin/activate"
@@ -67,11 +73,11 @@ rm -- "$DASOPS_VENV/suite-source.tar" "$DASOPS_VENV/dasops-source.tar"
 python3 -m dasops --help
 ```
 
-Stop if sync or the workspace report fails; resolve the reported mismatch before
-installing DASOps. Reuse this activated environment for the CLI and GUI below.
-This installs the creator, not the product's Cadence runtime.
+Stop if sync or the workspace report fails. Resolve the reported mismatch before
+installing DASOps. Keep this environment active and continue with the
+[Beta2 create command](#standard-15-scaffold-explicit-beta-selection) or the GUI.
 
-If you are using this repo directly:
+For the default Standard 1.4 workflow, you can install DASOps directly.
 
 ```bash
 git clone --branch v1.2.2-beta.2 https://github.com/AzzCraft/dasops.git

@@ -25,6 +25,16 @@ class TemplateAuditTests(unittest.TestCase):
         self.assertNotRegex((REPO_ROOT / "README.md").read_text(encoding="utf-8"),
                             r"(?<![A-Za-z0-9_])python -m(?: pip)?\b")
 
+    def test_beta2_quickstart_documents_tools_and_pinned_suite(self) -> None:
+        readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+        prerequisites = readme.split("### 0) Prerequisites", 1)[1].split("### 1) Install", 1)[0]
+        for tool in ("Linux", "Git 2.30", "Python 3.10", "Go 1.26.9"):
+            self.assertIn(tool, prerequisites)
+        self.assertIn('git clone --branch v1.2.2-beta.2 https://github.com/AzzCraft/das-suite.git "$SUITE_ROOT"', readme)
+        self.assertIn('python3 -m dassuite report --workspace --repo-root "$SUITE_ROOT"', readme)
+        self.assertIn('--standard-release 1.5.0-beta.2', readme)
+        self.assertIn('--from-suite "$SUITE_ROOT"', readme)
+
     def test_template_audit_rejects_gui_entry_outside_factory_root(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             scratch = Path(tmp_dir) / "factory"
