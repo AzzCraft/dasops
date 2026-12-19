@@ -1,7 +1,7 @@
 # dasops Factory
 
-The [1.2.2-beta.2 patch](https://github.com/AzzCraft/dasops/releases/tag/v1.2.2-beta.2)
-(Python package version `1.2.2b2`) reads DAS Standard 1.5.0-beta.2 and historical Beta1 inputs. It retains the
+For new Beta2 projects, start with the [source installation](#1-install).
+DASOps `1.2.2-beta.2` (Python `1.2.2b2`) reads DAS Standard 1.5.0-beta.2 and historical Beta1 inputs. It retains the
 factory workflows below and adds controlled Standard adoption, authenticated
 governed operations and evidence-bound completion references. See
 [`dasops/protected/candidates/README.md`](dasops/protected/candidates/README.md)
@@ -10,12 +10,9 @@ reference environment remains open. Public TEST fixtures confer no deployment au
 
 This repository is a CLI + GUI **Factory tool** that generates DAS-aligned product repos, change folders, and workflows in a separate **Product repository** scaffold.
 
-Recommended usage:
-
-- Clone **DAS Suite** (another repo das-suite) and let it pull this repo into `src/dasops`.
-- Install the selected DASOps component using the Quickstart below, then use `python3 -m dasops create` to scaffold your product repo. Suite syncs component sources; installing Suite alone does not install DASOps.
-
-Without **DAS Suite**, one can just git clone this repo to use this tool. See instructions below.
+Use Suite to select the three compatible sources for Beta2. Install DASOps
+from `src/dasops` as shown below, then run `python3 -m dasops create` to
+scaffold a separate product repository.
 
 Key idea: keep tooling and the generated product **physically isolated** to prevent a common AI failure mode—agents accidentally running/modifying the factory GUI/tooling instead of the product code.
 
@@ -46,16 +43,18 @@ After generation, you work in the **product repo** (not this factory repo).
 
 ### 1) Install
 
-For Beta2, use [Suite v1.2.2-beta.2](https://github.com/AzzCraft/das-suite/blob/v1.2.2-beta.2/README.md#beta2-patch-quick-start).
-It selects DASOps `1.2.2-beta.2`, Standard `1.5.0-beta.2` and Cadence OSS
-`1.2.0-beta.2`. Creation records the Suite Git commit, so a source ZIP is
-insufficient. If you already cloned this tag, set `SUITE_ROOT` to its absolute
-path and skip the clone. Keep the virtual environment and temporary build
-archives outside the checkout so the pinned sources stay clean.
+Start in a fresh directory. The [fixed Suite checkout](https://github.com/AzzCraft/das-suite/tree/6de16ecd1a62097514010c253ee825d101b40a5d)
+pairs Standard `1.5.0-beta.2` with its corrected requirement excerpts, Cadence
+OSS `1.2.0-beta.2` and DASOps `1.2.2-beta.2`. The original Suite tag selects
+earlier sources. Use Git because project creation records the Suite commit.
+
+Keep the virtual environment outside the checkout. Run these commands in
+order and stop if any command fails.
 
 ```bash
 SUITE_ROOT="$PWD/das-suite"
-git clone --branch v1.2.2-beta.2 https://github.com/AzzCraft/das-suite.git "$SUITE_ROOT"
+git clone --no-checkout https://github.com/AzzCraft/das-suite.git "$SUITE_ROOT"
+git -C "$SUITE_ROOT" checkout --detach 6de16ecd1a62097514010c253ee825d101b40a5d
 DASOPS_VENV="$HOME/.venvs/dasops-suite"
 python3 -m venv "$DASOPS_VENV"
 . "$DASOPS_VENV/bin/activate"
@@ -73,9 +72,12 @@ rm -- "$DASOPS_VENV/suite-source.tar" "$DASOPS_VENV/dasops-source.tar"
 python3 -m dasops --help
 ```
 
-Stop if sync or the workspace report fails. Resolve the reported mismatch before
-installing DASOps. Keep this environment active and continue with the
-[Beta2 create command](#standard-15-scaffold-explicit-beta-selection) or the GUI.
+Check that all three modules report `present_locked_match`. Read the updated
+excerpts in `$SUITE_ROOT/src/das-standard/modules/requirements.md`. Keep this
+environment active for the [Beta2 create command](#standard-15-scaffold-explicit-beta-selection)
+or the [GUI](#3-create-a-new-product-repo-gui).
+
+#### Standard 1.4 only
 
 For the default Standard 1.4 workflow, you can install DASOps directly.
 
