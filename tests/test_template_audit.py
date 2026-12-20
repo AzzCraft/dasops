@@ -30,7 +30,7 @@ class TemplateAuditTests(unittest.TestCase):
         prerequisites = readme.split("### 0) Prerequisites", 1)[1].split("### 1) Install", 1)[0]
         for tool in ("Linux", "Git 2.30", "Python 3.10", "Go 1.26.9"):
             self.assertIn(tool, prerequisites)
-        pin = "8c0610a5591e3a432afc893b915977265b4baf92"
+        pin = "8de603f8ac5ccaf1e22d2a2dcb9e71e6caa007e4"
         guide = readme.split("### 1) Install", 1)[1].split("#### Standard 1.4 only", 1)[0]
         self.assertIn("https://github.com/AzzCraft/dasops/blob/main/README.md#1-install", guide.split("```bash", 1)[0])
         self.assertIn(f"https://github.com/AzzCraft/das-suite/tree/{pin}", guide)
