@@ -160,6 +160,20 @@ def test_real_canonical_authors_accept_explicit_draft_project_fields(kind):
     assert len(actual)>len(raw)//2  # Retain the full author, not Appendix M extraction.
 
 
+@pytest.mark.parametrize('kind, profile', [('worker', 'not applicable'), ('service', 'see §9.4')])
+def test_worker_profile_must_be_a_profile_value(kind, profile):
+    from dasops.adopt import render_section_template
+    from dasops.protected.candidates import CandidateError
+    author = dict(templateKind='minimal_governed', docType='module_doc', sectionAnchor='module')
+    source = b'''## Module
+### Document Control
+- **Module kind:** <kind>
+- **Interaction profile:** <interaction profile>
+'''
+    with pytest.raises(CandidateError, match='interaction profile'):
+        render_section_template(author, source, {'kind': kind, 'interaction profile': profile})
+
+
 def test_section_template_extracts_one_author_and_preserves_literal_local_content():
     from dasops.adopt import render_section_template, GovernedAdoption
     values={'id':'PRD-1','owner':'actual-owner','goals':'Existing local requirement.\nSecond line stays.'}
