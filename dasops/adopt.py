@@ -75,6 +75,14 @@ def render_section_template(author, source, values):
     start, level, _ = selected[0]
     end = next((offset for offset, depth, _ in headings if offset > start and depth <= level), len(text))
     section = text[start:end].rstrip() + '\n'
+    if author.get('docType') == 'module_doc' and '<interaction profile>' in section:
+        from .scaffold_v15 import metadata
+        profile = values.get('interaction profile')
+        kind = values.get(metadata(section).get('Module kind', '').strip('<>'))
+        if profile == 'not applicable' and kind in ('package', 'library', 'tooling_module'):
+            section = section.replace('**Interaction profile:**', '**Interaction applicability:**')
+        elif profile not in ('headless', 'standard_ui', 'hfvi_canvas_webgl_game'):
+            raise CandidateError('module document needs a supported interaction profile')
     markers = set(re.findall(r'<([^<>\n]+)>', section))
     if (set(values) != markers or any(type(value) is not str or not value.strip()
             or '\x00' in value or re.fullmatch(r'\s*<[^<>\n]+>\s*', value)

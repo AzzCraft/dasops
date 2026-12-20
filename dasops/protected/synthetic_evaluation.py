@@ -38,6 +38,8 @@ def _validate_contract(name,value):
     registry=Registry().with_resources((schema['$id'],Resource.from_contents(schema)) for schema in schemas.values())
     try:Draft202012Validator(schemas[name],registry=registry,format_checker=FormatChecker()).validate(value)
     except ValidationError as exc:raise CandidateError('existing '+name+' contract shape differs') from exc
+    if not value['schemaVersion'].startswith('1.'):
+        raise CandidateError('unsupported protocol schemaVersion')
 
 
 @dataclass(frozen=True)

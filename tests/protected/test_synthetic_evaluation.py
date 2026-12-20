@@ -65,6 +65,14 @@ def test_protocol_requires_bounded_exact_immutable_synthetic_data(inputs,labels)
     with pytest.raises(CandidateError):SyntheticProtocol('test',inputs,labels)
 
 
+def test_dataset_schema_version_is_distinct_from_dataset_version():
+    from dasops.protected.synthetic_evaluation import _validate_contract
+    sample = dataset_manifest(SyntheticProtocol('test', (1,), (1,)))
+    _validate_contract('dataset_manifest', dict(sample, datasetVersion='9.0.0'))
+    with pytest.raises(CandidateError, match='schemaVersion'):
+        _validate_contract('dataset_manifest', dict(sample, schemaVersion='9.0.0'))
+
+
 def test_private_dataset_bytes_have_a_separate_unexported_binding():
     first=SyntheticProtocol('test',(1,2),(0,1));second=SyntheticProtocol('test',(3,4),(1,0))
     assert first.digest==second.digest and first.private_digest!=second.private_digest
