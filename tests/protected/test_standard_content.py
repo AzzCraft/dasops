@@ -143,6 +143,16 @@ def test_canonical_template_all_required_fields_can_be_filled_without_expanding_
     assert b'{{OWNER}}' in actual
 
 
+def test_canonical_table_cells_do_not_change_the_column_or_row_count():
+    from dasops.adopt import render_full_template
+    from dasops.protected.candidates import CandidateError
+    source = b'| Result | Notes |\n|---|---|\n| `{{RESULT}}` | [[NOTES]] |\n{{RESULT}}\n'
+    raw = render_full_template(FULL_AUTHOR, source, {'RESULT': 'a | b', 'NOTES': 'c | d'})
+    assert raw.splitlines()[-2:] == [br'| `a \| b` | c \| d |', b'a | b']
+    with pytest.raises(CandidateError, match='table cell'):
+        render_full_template(FULL_AUTHOR, source, {'RESULT': 'a\n| b | c |'})
+
+
 @pytest.mark.parametrize('kind', ['master_doc','ui_spec'])
 def test_real_canonical_authors_accept_explicit_draft_project_fields(kind):
     from dasops.adopt import render_full_template
