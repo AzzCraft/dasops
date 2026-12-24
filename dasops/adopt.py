@@ -134,6 +134,19 @@ def render_full_template(author, source, values):
             if key in ('REQUIRED_PLACEHOLDER','OPTIONAL_PLACEHOLDER'):continue
             fields.add(key)
             if match[1] is not None:required.add(key)
+    master = author.get('docType') == 'master_doc'
+    if master and 'CONTRACT_ID' in fields:
+        # Older Appendix C had one fixed API-001 inventory row.
+        values = values.copy()
+        for old, key in [('API_SEMANTICS_PATH', 'SEMANTICS_PATH'), ('API_FIXTURES_PATH', 'FIXTURES_PATH')]:
+            if old in values:
+                if key in values and values[key] != values[old]:
+                    raise CandidateError('conflicting contract inventory paths')
+                values[key] = values.pop(old)
+        if ('API_PURPOSE' in values and 'API_OWNER' in values
+                and {'CONTRACT_ID', 'CONTRACT_TYPE', 'CONTRACT_PURPOSE', 'CONTRACT_OWNER'}.isdisjoint(values)):
+            values.update(CONTRACT_ID='API-001', CONTRACT_TYPE='API',
+                          CONTRACT_PURPOSE=values['API_PURPOSE'], CONTRACT_OWNER=values['API_OWNER'])
     if (not values or not set(values)<=fields
             or any(type(value) is not str or not value.strip() or '\x00' in value
                 or re.fullmatch(r'\s*(?:\{\{[^{}\n]+\}\}|\[\[[^\[\]\n]+\]\])\s*',value)
@@ -148,16 +161,48 @@ def render_full_template(author, source, values):
             elif control_level is not None and len(heading[1])<=control_level:control_level=None
         # A bold project outcome bullet is prose, not document metadata.
         if control_level is not None and re.match(r'^-\s+\*\*[^*]+\*\*:',line):
-            if any('\n' in values[key] or '\r' in values[key]
+            if any(values[key].splitlines() != [values[key]]
                     for match in re.finditer(pattern,line)
                     for key in [match[1] or match[2]] if key in values):
                 raise CandidateError('document metadata values must occupy one line')
     if 'STATUS' in values and values['STATUS'] not in ('draft','active','frozen','deprecated'):
         raise CandidateError('canonical document status must be an exact supported value')
-    if values.get('STATUS')=='active' and not required<=set(values):
-        raise CandidateError('active canonical document still has unfilled required prose fields')
-    rendered=''.join(re.sub(pattern,lambda match:values.get(match[1] or match[2],match[0]),line)
-        if prose else line for line,prose in lines).encode('utf-8')
+    pending = required - values.keys()
+    api_contract = False
+    if master:
+        from .scaffold_v15 import API_FIELDS, master_pending
+        api_contract = 'CONTRACT_ID' in values and (
+            not API_FIELDS.isdisjoint(values)
+            or values.get('CONTRACT_TYPE', '').strip().upper() in ('API', 'HTTP', 'RPC', 'OPENAPI', 'REST'))
+        pending = master_pending(pending, fields, fields - values.keys(), values.get('CONFORMANCE_PROFILE'),
+                                 values.get('PUBLIC_API', ''), values.get('BREAKING_CHANGES', ''))
+    status = values.get('STATUS')
+    if pending and (status == 'active' or (master and status in ('frozen', 'deprecated'))):
+        raise CandidateError(f'{status} canonical document still has unfilled required prose fields')
+
+    def fill(match):
+        key = match[1] or match[2]
+        # Keep omitted L0 deployment fields visibly optional on read-back.
+        if key in required and key not in pending and key not in values:
+            return '[[' + key + ']]'
+        value = values.get(key, match[0])
+        # The same command can occur in a table and as literal prose.
+        if match.string.lstrip().startswith('|') and match.string.rstrip().endswith('|'):
+            if '\n' in value or '\r' in value:
+                raise CandidateError('table cell values must occupy one line')
+            return value.replace('|', r'\|')
+        return value
+
+    def render_line(line):
+        # Bind template references before substitution. Project text is literal.
+        if master and 'CONTRACT_ID' in values and line.startswith('|'):
+            if api_contract or ('FX_001_PATH' in values and '[[FX_001_PATH]]' in line):
+                line = line.replace('`API-001`', '`{{CONTRACT_ID}}`')
+            if 'FX_002_PATH' in values and '[[FX_002_PATH]]' in line:
+                line = line.replace('`JOB-001`', '`{{CONTRACT_ID}}`')
+        return re.sub(pattern, fill, line)
+
+    rendered=''.join(render_line(line) if prose else line for line,prose in lines).encode('utf-8')
     if len(rendered)>65536:
         raise CandidateError('canonical template exceeds the bounded reference profile')
     return rendered

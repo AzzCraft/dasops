@@ -354,6 +354,21 @@ def test_indented_bdd_example_does_not_select_a_case(product, indent):
     assert [item['case'] for item in scaffold.load_product_check_plan(product, PLAN)['scenarios']] == cases
 
 
+@pytest.mark.parametrize('marker', ['*', '+'])
+def test_bdd_plan_list_markers_preserve_scenario_selection(product, marker):
+    cases = _scenario(product)
+    plan = product / PLAN
+    active = plan.read_text().replace('- BDD case:', f'{marker} BDD case:')
+    example = f'\n```markdown\n{marker} BDD case: `SCN-999` → `{CASE}`\n```\n'
+    plan.write_text(active + example)
+    result, receipt = _check(product)
+    assert result['ok']
+    assert [item['case'] for item in receipt['scenarios']] == cases
+    plan.write_text(active.replace('SCN-001', 'SCN-999'))
+    with pytest.raises(ValueError, match='unresolved BDD scenario: SCN-999'):
+        scaffold.load_product_check_plan(product, PLAN)
+
+
 @pytest.mark.parametrize('attempts,expected', [
     (['><failure/></testcase>', '/>'], 'failed'),
     (['/>', '><failure/></testcase>'], 'failed'),
@@ -521,3 +536,90 @@ def test_finite_game_rule_through_real_product_command(product):
     _plan(product, [check])
     missing, receipt = _check(product)
     assert not missing['ok'] and 'required testcase missing: reviews::playtest' in receipt['problem']
+
+
+@pytest.mark.parametrize('disabled', [None, '0', '1'])
+def test_product_check_respects_junit_disabled_total(product, disabled):
+    suite = ET.fromstring(_xml())
+    suite.set('tests', '1')
+    if disabled is not None:
+        suite.set('disabled', disabled)
+    _script(product, 'import os\nfrom pathlib import Path\nPath(os.environ["DAS_TEST_REPORT"]).write_text('
+            + repr(ET.tostring(suite, encoding='unicode')) + ')\n')
+    result, receipt = _check(product)
+    assert receipt['exitCode'] == 0
+    if disabled == '1':
+        assert not result['ok'] and receipt['status'] == 'failed' and 'disabled' in receipt['problem']
+        assert receipt['executedCaseIds'] == []
+        assert receipt['testcases'] == [dict(id=CASE, status='unknown')]
+    else:
+        assert result['ok'] and receipt['status'] == 'passed' and receipt['executedCaseIds'] == [CASE]
+
+
+def test_disabled_total_does_not_erase_other_suite_results(tmp_path):
+    report = tmp_path / 'junit.xml'
+    report.write_text('<testsuites>' + _xml() +
+                      '<testsuite disabled="1"><testcase classname="db" name="save"/>'
+                      '<testcase classname="db" name="load"><failure/></testcase></testsuite></testsuites>')
+    result = scaffold.read_product_test_report(report, [CASE, 'db::save'])
+    assert 'JUnit disabled count differs from testcase nodes' in result['problems']
+    assert result['executedCaseIds'] == [CASE, 'db::load']
+    assert [case['status'] for case in result['testcases']] == ['passed', 'unknown', 'failed']
+
+
+@pytest.mark.parametrize('total,detail,expected', [
+    ('failures="1"', 'status="failed"/>', 'failed'),
+    ('errors="1"', 'result="error"/>', 'error'),
+    ('failures="1"', 'status="failed"><failure/></testcase>', 'failed'),
+    ('failures="0"', '><flakyFailure/></testcase>', 'failed'),
+])
+def test_junit_matching_totals_preserve_other_passes(product, total, detail, expected):
+    cases = _scenario(product)
+    payload = (f'<testsuite tests="2" {total}>'
+               f'<testcase classname="tests.test_domain" name="test_invoice_total[two]" {detail}'
+               '<testcase classname="tests.test_domain" name="test_invoice_total[three]"/></testsuite>')
+    _script(product, 'import os\nfrom pathlib import Path\nPath(os.environ["DAS_TEST_REPORT"]).write_text('
+            + repr(payload) + ')\n')
+    result, receipt = _check(product)
+    assert not result['ok'] and receipt['status'] == 'failed'
+    assert 'count differs' not in receipt['problem']
+    assert receipt['executedCaseIds'] == cases
+    assert [s['execution'] for s in receipt['scenarios']] == [expected, 'passed']
+
+
+@pytest.mark.parametrize('total', ['skipped="1"', 'failures="1"', 'errors="1"', 'tests="0"'])
+def test_conflicting_totals_cannot_mark_a_case_or_scenario_passed(product, total):
+    first, second = _scenario(product)
+    payload = (f'<testsuites><testsuite {total}>'
+               '<testcase classname="tests.test_domain" name="test_invoice_total[two]"/></testsuite>'
+               '<testsuite><testcase classname="tests.test_domain" name="test_invoice_total[three]"/>'
+               '</testsuite></testsuites>')
+    _script(product, 'import os\nfrom pathlib import Path\nPath(os.environ["DAS_TEST_REPORT"]).write_text('
+            + repr(payload) + ')\n')
+    result, receipt = _check(product)
+    assert not result['ok'] and receipt['status'] == 'failed' and receipt['exitCode'] == 0
+    assert receipt['testcases'] == [dict(id=first, status='unknown'), dict(id=second, status='passed')]
+    assert receipt['executedCaseIds'] == [second]
+    assert [s['execution'] for s in receipt['scenarios']] == ['unknown', 'passed']
+    assert all(s['acceptance'] == 'not_evaluated' for s in receipt['scenarios'])
+
+
+@pytest.mark.parametrize('detail,skipped', [
+    ('status="notrun"><skipped/></testcase>', 1),
+    ('status="notrun" result="skipped"/>', 1),
+    ('status="skipped" result="notrun"><skipped/></testcase>', 1),
+    ('status="notrun"><skipped/></testcase>', 0),
+])
+def test_junit_reported_skip_survives_not_run_status(product, detail, skipped):
+    first, second = _scenario(product)
+    payload = (f'<testsuite tests="2" skipped="{skipped}">'
+               f'<testcase classname="tests.test_domain" name="test_invoice_total[two]" {detail}'
+               '<testcase classname="tests.test_domain" name="test_invoice_total[three]"/></testsuite>')
+    _script(product, 'import os\nfrom pathlib import Path\nPath(os.environ["DAS_TEST_REPORT"]).write_text('
+            + repr(payload) + ')\n')
+    result, receipt = _check(product)
+    assert not result['ok'] and receipt['status'] == 'failed'
+    assert 'required testcase skipped: ' + first in receipt['problem']
+    assert ('JUnit skipped count differs' in receipt['problem']) == (skipped == 0)
+    assert receipt['executedCaseIds'] == ([second] if skipped else [])
+    assert [s['execution'] for s in receipt['scenarios']] == ['not_run', 'passed' if skipped else 'unknown']

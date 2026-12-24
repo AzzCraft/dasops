@@ -494,7 +494,8 @@ def code_identity(factory, resources, revision):
 def metadata(text):
     result = {}
     control_level = None
-    for line in document_prose(text).splitlines():
+    lines = document_prose(text).splitlines()
+    for index, line in enumerate(lines):
         heading = re.match(r'^(#{1,6})\s+(.+)', line)
         if heading:
             if 'document control' in heading[2].lower(): control_level = len(heading[1])
@@ -506,7 +507,16 @@ def metadata(text):
         if match:
             key = re.sub(r'\s*\([^)]*\)', '', match[1].rstrip(':')).strip()
             value = re.sub(r'^\([^)]*\):\s*', '', match[2].strip())
-            value = value.split('`')[1] if value.startswith('`') else value
+            if key == 'Approved design baseline':
+                # The locator can follow an inline version on the same line.
+                following = lines[index + 1].strip() if index + 1 < len(lines) else ''
+                if value.count('`') % 2 or (following and not re.match(r'(?:[-+*]|#{1,6})\s|---+$', following)):
+                    raise ValueError('Approved design baseline must occupy one line')
+                value = value.removesuffix('(Identify the source, fixed version and location on one line, '
+                                           'including approved alternatives to Figma or a prototype.)')
+                value = value.replace('`', '').strip()
+            elif value.startswith('`'):
+                value = value.split('`')[1]
             if key in result and result[key] != value:
                 raise ValueError('ambiguous document metadata: ' + key)
             result[key] = value
@@ -644,13 +654,144 @@ def select_document_path(kind, master_refs, fields=None):
     return next(iter(choices))
 
 
+# Appendix C records are conditional. Supplying one field selects the record,
+# not every other optional capability in the template.
+_DEPLOYMENT = {'IMAGE_OR_ARTIFACT', 'SAME_ARTIFACT_OR_REBUILD', 'EXPAND_CONTRACT_STRATEGY', 'LINKS'}
+API_FIELDS = {'PATH_OR_URL', 'AUTH_SCHEME', 'API_PURPOSE', 'API_OWNER'}
+_MIGRATION = {'DATES_OR_VERSIONS', 'EXPAND_CONTRACT_STEPS', 'CONSUMER_UPGRADE_PLAN'}
+_MASTER_RECORDS = (
+    API_FIELDS, _MIGRATION,
+    {'FX_001_PATH', 'FX_001_CHECKS'},
+    {'JOB_NAME', 'CANONICAL_STATES', 'FROM', 'TO', 'CONDITION',
+     'IDEMPOTENCY_KEYS_DEDUP_WINDOW_CONFLICT_POLICY_REPLAY', 'BEST_EFFORT_OR_GUARANTEED', 'STABLE_CODES'},
+    {'FX_002_PATH', 'FX_002_CHECKS'},
+    {'EVENT_NAME', 'EVENT_SCHEMA_ID', 'EVENT_PRODUCER', 'COMPONENTS', 'WINDOW'},
+    {'COMMAND_NAME', 'COMMAND_SCHEMA_ID', 'COMMAND_ISSUER', 'COMMAND_HANDLER'},
+    {'VENDOR', 'VENDOR_PURPOSE', 'API_OR_SCHEMA_OR_WEBHOOK', 'METHOD', 'LIMITS',
+     'PII_OR_RETENTION', 'SLA', 'FALLBACK', 'VENDOR_OWNER', 'STUB_OR_SNAPSHOT_OR_LIVE'},
+    {'JOB_ENVELOPE_ID', 'SCHEMA_REF'},
+    {'PERMISSIONS_OWNER', 'PERMISSIONS_PATH'},
+    {'ROUTES_OWNER', 'ROUTES_PATH'},
+    {'FEATURE_FLAGS_OWNER', 'FEATURE_FLAGS_PATH', 'FEATURE_FLAGS_STABILITY',
+     'ID-FEATURE-FLAGS_REFERENCE', 'FLAGS_POLICY'},
+    {'JOB_TYPES_OWNER', 'JOB_TYPES_PATH'},
+    {'METRICS_OWNER', 'METRICS_PATH', 'METRICS_STABILITY'},
+    {'MODELS_OWNER', 'MODELS_PATH', 'MODELS_STABILITY'},
+    {'PROMPTS_OWNER', 'PROMPTS_PATH', 'PROMPTS_STABILITY'},
+)
+
+
+def master_pending(pending, available, unfilled, level, public_api, breaking):
+    """Apply the same Appendix C conditions to authors and imported documents."""
+    supplied = available - unfilled
+    required = set()
+    for record in _MASTER_RECORDS:
+        if not record.isdisjoint(supplied):
+            required.update(record)
+    if public_api.strip().lower() in ('y', 'yes', 'true'):
+        required.update(API_FIELDS)
+    if breaking.strip().lower() in ('y', 'yes', 'true'):
+        required.update(_MIGRATION)
+    if level == 'L0':
+        pending = pending - _DEPLOYMENT
+        required.discard('FLAGS_POLICY')
+    elif level in ('L1', 'L2'):
+        required.update(_DEPLOYMENT)
+        if 'EVENT_NAME' in supplied:
+            required.add('STRATEGY')
+    return pending | (required & available & unfilled)
+
+
+def _master_section(text, number):
+    heading = re.search(r'^(#{1,6})[ \t]+' + re.escape(number) + r'[ \t].*$', text, re.M)
+    if not heading:
+        return ''
+    boundary = r'^#{1,%d}[ \t]' % len(heading[1])
+    return re.split(boundary, text[heading.end():], maxsplit=1, flags=re.M)[0]
+
+
+_MASTER_BULLET = r'^[ \t]*[-+*][ \t]+'
+
+
+def _master_bullets(text):
+    """Read Appendix C fields with either a plain or a bold label."""
+    for label, value in re.findall(_MASTER_BULLET + r'([^:\n]+):(?:\*\*|__)?[ \t]*(.*)$', text, re.M):
+        yield label.strip('*_ \t'), value
+
+
+def _master_value(entry):
+    return entry.replace('**', '').replace('__', '').strip('` \t')
+
+
+def _master_rows(text, column):
+    """Read a canonical Appendix C table by its first column, not an example ID."""
+    header = re.search(r'^\|[ \t]*' + column + r'[ \t]*\|.*\n\|[-:| \t]+\n', text, re.M)
+    if header:
+        for line in text[header.end():].splitlines():
+            if not line.startswith('|'):
+                break
+            cells = line.strip()[1:].removesuffix('|')
+            yield [cell.strip('` \t') for cell in re.split(r'(?<!\\)\|', cells)]
+
+
+def _missing_job_fields(text, contracts, markers):
+    # Each ID starts a job and the next schema completes it.
+    job = ''
+    for label, value in _master_bullets(_master_section(text, '5.4')):
+        if label not in ('Job envelope contract ID', 'Job envelope schema'):
+            continue
+        value = value.partition(' (example:')[0].strip('` \t')
+        if re.fullmatch(markers, value):
+            value = ''
+        if label == 'Job envelope contract ID':
+            if job:
+                yield 'SCHEMA_REF'
+            job = value
+        else:
+            if value and job not in contracts:
+                yield 'JOB_ENVELOPE_ID'
+            if job and not value:
+                yield 'SCHEMA_REF'
+            job = ''
+    if job:
+        yield 'SCHEMA_REF'
+
+
+def _missing_record_fields(author, text):
+    """Recover cleared or deleted Appendix C fields before applying master_pending."""
+    for number in ('2.4', '4.4', '4.5', '5.4'):
+        template = _master_section(author, number).replace('**', '')
+        entries = list(_master_bullets(_master_section(text, number).replace('**', '')))
+        # Each event and command has its own indented fields. A later record
+        # must not supply the missing producer or handler of an earlier one.
+        count = 1
+        for indent, label, example in re.findall(r'^([ \t]*)- ([^:\n]+): (`\[\[.*)$', template, re.M):
+            if label == 'Feature flags':
+                continue
+            values = [value for name, value in entries if name == label]
+            keys = re.findall(r'\[\[([A-Z_]+)\]\]', example)
+            if not indent:
+                count = max(1, len(values))
+            if len(values) < count:
+                yield from keys
+            for value in values:
+                if len(keys) == 2:  # Name (schema ID)
+                    name, _, schema = value.removesuffix(')').partition('(')
+                    if not name.strip('` \t'):
+                        yield keys[0]
+                    if not schema.strip('` \t'):
+                        yield keys[1]
+                elif not value.removesuffix(example.partition(']]`')[2].strip()).strip('` \t'):
+                    yield keys[0]
+
+
 def document_check(kind, data, authors, *, project=None, master_profile=None, manifest=None, document_path=None, edition=EDITION):
     if edition not in SUPPORTED_EDITIONS: raise ValueError('unsupported scaffold edition')
     if manifest is not None and manifest.get('standardVersion') != edition: raise ValueError('document manifest edition differs')
     text = document_prose(data.decode('utf-8')); fields = metadata(text)
     required = manifest['requiredDocMetadata'][kind] if manifest is not None else ('Doc ID', 'Owner', 'Status', 'Governing standard')
     for key in required:
-        if not fields.get(key) or re.search(r'\{\{|\[\[|<[^>]+>', fields[key]):
+        if not fields.get(key, '').strip() or re.search(r'\{\{|\[\[|<[^>]+>', fields[key]):
             raise ValueError(f'{kind}: complete metadata required: {key}')
     if 'Last updated' in fields:
         try:
@@ -669,6 +810,17 @@ def document_check(kind, data, authors, *, project=None, master_profile=None, ma
         if fields.get('Conformance profile') not in ('L0', 'L1', 'L2'): raise ValueError('invalid Conformance profile')
         if fields.get('Interaction profile') not in ('headless', 'standard_ui'):
             raise ValueError('supported Interaction profile: headless or standard_ui; HFVI is not supported')
+        if fields['Interaction profile'] == 'headless':
+            surfaces = _master_section(text, '3.1') or text
+            for label, entry in _master_bullets(surfaces):
+                if label.casefold() not in ('web', 'mobile web (h5)', 'admin console'):
+                    continue
+                value = _master_value(entry).casefold()
+                # The template's required fields below handle missing declarations.
+                if not value or re.fullmatch(r'\{\{[^{}]+\}\}|\[\[[^\[\]]+\]\]', value):
+                    continue
+                if value not in ('n', 'no', 'false', '0', 'none', 'n/a', 'not applicable', '否', '无', '不适用'):
+                    raise ValueError('UI surfaces require a full UI Spec. Use N for an absent surface.')
     elif 'Parent Master Doc' in fields and normalize_document_path(fields['Parent Master Doc']) != 'docs/master_doc.md':
         raise ValueError(kind + ': Parent Master Doc must be docs/master_doc.md')
     if kind == 'headless_surface_note' and fields.get('Interaction profile') != 'headless':
@@ -733,10 +885,105 @@ def document_check(kind, data, authors, *, project=None, master_profile=None, ma
             if title(required) not in {h for _,h in actual[start+1:end]}:
                 raise ValueError(kind + ': missing required subsection: ' + parent + ' / ' + required)
     # Fenced examples and syntax descriptions do not become unfinished project fields.
-    pending = sorted(set(re.findall(r'\{\{([^{}\n]+)\}\}', text))
-                     - {'REQUIRED_PLACEHOLDER', 'OPTIONAL_PLACEHOLDER'})
+    pending = set(re.findall(r'\{\{([^{}\n]+)\}\}', text)) - {'REQUIRED_PLACEHOLDER', 'OPTIONAL_PLACEHOLDER'}
+    if edition == EDITION:
+        # The heading immediately before Document Control can supply the title.
+        titles = [fields.get('Doc Title', '')]
+        if kind == 'master_doc':
+            titles.append(fields.get('Project / Product name', ''))
+        heading = re.search(r'^#{1,6}[ \t]+([^\s#].*)\n\s*#{1,6}[ \t]+(?:0\. )?Document Control\b',
+                            text, re.M | re.I)
+        if heading:
+            titles.append(heading[1])
+        if not any(t.strip() and not re.search(r'\{\{|\[\[|<[^>]+>', t) for t in titles):
+            pending.add('Doc Title')
+        if (kind == 'ui_spec' and '**Approved design baseline**' in author
+                and not fields.get('Approved design baseline', '').strip()):
+            pending.add('FIGMA_OR_PROTOTYPE_URL')
+    if kind == 'master_doc':
+        # Only the pinned author's fields participate. The selected records
+        # are those with one or more of their original markers filled.
+        markers = r'\{\{([^{}\n]+)\}\}|\[\[([^\[\]\n]+)\]\]'
+        prose = document_prose(author)
+        available = {a or b for a, b in re.findall(markers, prose)}
+        unfilled = pending | set(re.findall(r'\[\[([^\[\]\n]+)\]\]', text))
+        # An omitted optional row or a blank cell is not a supplied value.
+        row_pattern = r'^\|[ \t]*`?(ID-[A-Z-]+|FX-00[12]|API-001)`?[ \t]*\|(.*)$'
+        rows = dict(re.findall(row_pattern, text, re.M))
+
+        def missing_cells(template, cells):
+            for i, cell in enumerate(template):
+                if i >= len(cells) or not cells[i].strip('` \t') or re.fullmatch(markers, cells[i].strip('` \t')):
+                    yield from (a or b for a, b in re.findall(markers, cell))
+
+        for name, row in re.findall(row_pattern, prose, re.M):
+            if name == 'API-001' and 'CONTRACT_ID' in available:
+                continue  # The current template uses project-defined API IDs.
+            unfilled.update(missing_cells(row.split('|'), re.split(r'(?<!\\)\|', rows.get(name, ''))))
+
+        if 'CONTRACT_ID' in available:
+            inventory = list(_master_rows(text, 'Contract ID'))
+            template = next(_master_rows(prose, 'Contract ID'))
+            for cells in inventory or [[]]:
+                pending.update(missing_cells(template, cells))
+
+            # A CLI contract may have fixtures, but cannot serve as an API.
+            # Project-specific API types and IDs are valid.
+            contracts = {row[0] for row in inventory}
+            pending.update(_missing_job_fields(text, contracts, markers))
+            api_ids = {row[0] for row in inventory if len(row) > 1 and row[1].upper() != 'CLI'}
+            api_template = next(_master_rows(prose, 'API ID'))
+            apis = list(_master_rows(text, 'API ID'))
+            for cells in apis or [[]]:
+                missing = set(missing_cells(api_template, cells))
+                unfilled.update(missing)
+                if cells and API_FIELDS - missing and cells[0] not in api_ids:
+                    pending.add('API ID')
+            for cells in _master_rows(text, 'Fixture ID'):
+                fields_needed = ('Fixture path', 'Fixture checks')
+                filled = {key for key, value in zip(fields_needed, cells[3:5])
+                          if value and not re.fullmatch(markers, value)}
+                if not filled:
+                    continue
+                pending.update(set(fields_needed) - filled)
+                if cells[1] not in contracts:
+                    pending.add('Fixture contract')
+
+            vendor = next(_master_rows(prose, 'Dependency/Vendor'))
+            for cells in list(_master_rows(text, 'Dependency/Vendor')) or [[]]:
+                unfilled.update(missing_cells(vendor, cells))
+
+            unfilled.update(_missing_record_fields(prose, text))
+
+        # Keep the template's field names when the author clears a value.
+        deployment = dict(_master_bullets(_master_section(text, '4.4') or text))
+        migration = dict(_master_bullets(_master_section(text, '9.3') or text))
+        # Both sections say "Feature flags", but only §4.4 is optional at L0.
+        for number, key in [('4.4', 'FLAGS_POLICY'), ('9.2', 'ID-FEATURE-FLAGS_REFERENCE')]:
+            flag = dict(_master_bullets(_master_section(text, number))).get('Feature flags', '')
+            if not _master_value(flag.partition('(if selected,')[0]):
+                unfilled.add(key)
+        for label, key in re.findall(r'^- ([^:\n]+): `(?:\{\{|\[\[)([A-Z_]+)', prose, re.M):
+            if key in _DEPLOYMENT and not _master_value(deployment.get(label, '')):
+                unfilled.add(key)
+            if key in _MIGRATION and not _master_value(migration.get(label, '')):
+                unfilled.add(key)
+
+        def declaration(entries, label):
+            match = re.match(r'([a-zA-Z]+)\b', _master_value(entries.get(label, '')))
+            return match[1] if match else ''
+        surfaces = dict(_master_bullets(_master_section(text, '3.1')))
+        for label, placeholder in _master_bullets(_master_section(prose, '3.1')):
+            field = re.fullmatch(r'\{\{([A-Z_]+)\}\}', _master_value(placeholder))
+            value = _master_value(surfaces.get(label, ''))
+            if field and (not value or re.fullmatch(markers, value)):
+                if fields['Status'] != 'draft':
+                    raise ValueError(f'{kind}: unfilled required surface: {label} ({field[1]})')
+                pending.add(field[1])
+        pending = master_pending(pending, available, unfilled, fields['Conformance profile'],
+                                 declaration(surfaces, 'Public API'), declaration(migration, 'Breaking changes'))
     if fields['Status'] != 'draft' and pending: raise ValueError(kind + ': active/frozen document has unfilled required fields')
-    return fields, pending
+    return fields, sorted(pending)
 
 
 def resource_manifest(cadence, snapshot=None):
@@ -755,11 +1002,25 @@ def resource_manifest(cadence, snapshot=None):
 
 
 def required_documents(fields, master_refs):
+    """Canonical documents only. A headless UI link may lead to a navigation page."""
     required = {'headless_surface_note'} if fields['Interaction profile'] == 'headless' else {'ui_spec'}
     if fields['Conformance profile'] == 'L2': required.add('context_pack')
-    for kind in ('headless_surface_note', 'ui_spec', 'context_pack'):
+    for kind in ('headless_surface_note', 'context_pack'):
         if set(DOCUMENT_PATHS[kind]) & master_refs: required.add(kind)
     return required
+
+
+def _headless_pointer(data):
+    """§9.3 allows a pointer only alongside the independently checked note."""
+    text = document_prose(data.decode()).strip()
+    if not re.match(r'^(?:#{1,6} +)?`?UI_SPEC *= *N/A`? *$', text, re.M):
+        return False
+    # Both supported UI files live next to the note. Check the actual link
+    # destination, not a filename in its label, a code example or a comment.
+    if not re.search(r'^[^\n`]*?(?<![!\\])\[[^\]\n]+\]\((?:\./|\.\./docs/)?headless_surface_note\.md(?:#[^\s)]+)?\)',
+                     text, re.M):
+        raise ValueError('UI_SPEC = N/A must link to headless_surface_note.md')
+    return True
 
 
 def _publish(staged, destination, empty_inode=None):
@@ -823,11 +1084,16 @@ def create(*, factory_root, dest_dir, master_doc_path, ui_spec_path=None,
     profile = fields['Interaction profile']; documents = {'master_doc': ('docs/master_doc.md', master)}
     inputs = {'ui_spec': ui_spec_path, 'headless_surface_note': headless_note_path, 'context_pack': context_pack_path}
     required = required_documents(fields, master_refs)
+    pointer = None
     for kind, source in inputs.items():
-        if kind in required and source is None: raise ValueError('required document: ' + kind)
+        if source is None and (kind in required or set(DOCUMENT_PATHS[kind]) & master_refs):
+            raise ValueError('required document: ' + kind)
         if source is not None:
             data = read(source)
             path = select_document_path(kind, master_refs, metadata(data.decode()))
+            if kind == 'ui_spec' and profile == 'headless' and _headless_pointer(data):
+                pointer = (path, data)
+                continue
             document_check(kind, data, authors, project=fields['Project slug'], master_profile=profile, manifest=manifest, document_path=path, edition=edition)
             documents[kind] = (path, data)
     extension = read(extension_manifest_path) if extension_manifest_path else None
@@ -910,6 +1176,7 @@ def create(*, factory_root, dest_dir, master_doc_path, ui_spec_path=None,
             for kind,(path,_) in documents.items():text=text.replace(DOCUMENT_PATHS[kind][0],path)
             guidance.write_text(text)
         for path,data in documents.values(): (staged / path).write_bytes(data)
+        if pointer: (staged / pointer[0]).write_bytes(pointer[1])
         if extension is not None: (staged/'local_extension_manifest.json').write_bytes(extension)
         for name,data in upstream.items():
             target = staged/prefix/name;target.parent.mkdir(parents=True,exist_ok=True);target.write_bytes(data)
@@ -1031,6 +1298,12 @@ def verify(root, scope='scaffold', verification_plan=None):
         master_refs=document_references(master.decode())
         required=required_documents(fields, master_refs)
         if not required<=set(docs):raise ValueError('missing conditional documents')
+        if 'ui_spec' not in docs and set(DOCUMENT_PATHS['ui_spec']) & master_refs:
+            pointer = local(root, select_document_path('ui_spec', master_refs))
+            if not pointer.is_file():
+                raise ValueError('missing conditional documents: ' + pointer.name)
+            if not _headless_pointer(read(pointer)):
+                raise ValueError('referenced UI Spec is not a headless navigation page')
         if fields['Interaction profile']!=state['interactionProfile'] or fields['Project slug']!=state['projectId']:
             raise ValueError('document identity differs from scaffold configuration')
         identifiers=set()
@@ -1144,12 +1417,23 @@ def scenario_relations(root):
     owner, indent = None, 0
     for line in document_prose(raw.decode('utf-8')).splitlines():
         workflow = re.match(r'^#{1,6}\s+Workflow\s+(W\d+)\b', line)
-        requirement = re.match(r'^\s*[-*]\s+\*\*(FR-\d+)\*\*\s*:', line)
-        sibling = re.match(r'^\s*[-*]\s+', line) and len(line) - len(line.lstrip()) <= indent
+        if workflow:
+            name = line[workflow.end():].strip(' \t—–-:`')
+            if not name or re.fullmatch(r'\[\[[A-Z0-9_]+\]\]|\{\{[A-Z0-9_]+\}\}', name):
+                workflow = None
+        bullet = re.match(_MASTER_BULLET, line)
+        sibling = bullet and len(line) - len(line.lstrip()) <= indent
         if line.lstrip().startswith('#') or sibling:
             owner = None
+        item = line[bullet.end():] if bullet else ''
+        requirement = re.match(r'(\*\*|__|)(FR-\d+)\1\s*:', item)
+        if requirement:
+            title = _master_value(item[requirement.end():])
+            if not title or re.fullmatch(r'\[\[[^\[\]]+\]\]|\{\{[^{}]+\}\}', title):
+                owner = None
+                continue
         if workflow or requirement:
-            key = (workflow or requirement)[1]
+            key = workflow[1] if workflow else requirement[2]
             ids = workflows if workflow else requirements
             if key in ids:
                 duplicates.add(key)
@@ -1157,7 +1441,7 @@ def scenario_relations(root):
             if requirement:
                 owner = key
                 indent = len(line) - len(line.lstrip())
-        declaration = re.match(r'^\s*[-*]\s+\*\*BDD scenarios?\*\*(?: \(recommended\))?\s*:\s*(.*)', line)
+        declaration = re.match(r'^\*\*BDD scenarios?\*\*(?: \(recommended\))?\s*:\s*(.*)', item)
         if not declaration or '.feature' not in declaration[1]:
             continue
         link = re.fullmatch(r'`(SCN-\d+|W\d+\.S\d+)`\s*(?:→|->)\s*`([^`]+)`(?: \(see Appendix J\))?', declaration[1].strip())
@@ -1201,9 +1485,10 @@ def selected_scenario_cases(text):
     selected = []
     for line in document_prose(text).splitlines():
         # A top-level Markdown list marker can have at most three leading spaces.
-        if not re.match(r'^ {0,3}-\s+BDD case\b', line):
+        prefix = re.match(r'^ {0,3}[-+*]\s+BDD case\b', line)
+        if not prefix:
             continue
-        match = re.fullmatch(r'\s*-\s+BDD case:\s*`([^`]+)`\s*(?:→|->)\s*`([^`]+)`\s*', line)
+        match = re.fullmatch(r':\s*`([^`]+)`\s*(?:→|->)\s*`([^`]+)`\s*', line[prefix.end():])
         if not match:
             raise ValueError('malformed BDD case selection')
         selected.append(match.groups())
@@ -1313,7 +1598,8 @@ def read_product_test_report(path, required_tests):
             nodes.append(element)
     if not nodes:raise ValueError('JUnit report contains zero testcase nodes')
     if len(nodes)>PRODUCT_CASE_LIMIT:raise ValueError('JUnit report exceeds testcase limit')
-    cases=[];seen=set();problems=[];skipped=set()
+    cases=[];seen=set();problems=[];disabled=set()
+    reported = {}
     for node in nodes:
         classname=node.get('classname','');name=node.get('name','')
         if not classname.strip() or not name.strip():raise ValueError('JUnit testcase requires classname and name')
@@ -1330,36 +1616,45 @@ def read_product_test_report(path, required_tests):
             if attribute not in node.attrib:continue
             declared=re.sub(r'[\s_-]','',node.attrib[attribute].lower())
             if declared == 'skipped':
+                outcomes.add('skipped')
                 if status == 'passed':
                     status = 'skipped'
             elif declared in {'notrun','notexecuted','suppressed','disabled','ignored','pending','cancelled'}:
+                if declared=='disabled':disabled.add(node)
                 status='not_run';problems.append('testcase explicitly not executed: '+identifier)
             elif declared in {'failed','failure','error','timeout','aborted'}:
+                outcomes.add('error' if declared == 'error' else 'failure')
                 status='error' if declared=='error' else 'failed';problems.append('testcase declares failure or error: '+identifier)
             elif declared not in {'run','passed','pass','success','successful','completed','complete','ok'}:
                 if status == 'passed':
                     status = 'unknown'
                 problems.append('unsupported testcase '+attribute+': '+identifier)
-        if status == 'skipped':
-            skipped.add(node)
+        # A reported skip counts once even when the execution status is not_run.
+        reported[node] = outcomes
         cases.append(dict(id=identifier,status=status))
-    executed=[case['id'] for case in cases if case['status'] in {'passed','failed','error'}]
-    if not executed:problems.append('JUnit report contains zero executed testcases')
     for required in required_tests:
         selected=[case for case in cases if case['id']==required]
         if not selected:problems.append('required testcase missing: '+required)
         elif any(case['status'] in {'skipped','not_run'} for case in selected):problems.append('required testcase skipped: '+required)
     if any(tag(node) in {'failure','error'} for node in document.iter()):problems.append('JUnit report contains failures or errors')
     # Reject contradictory totals when provided, including forged all-green totals.
+    uncertain=set()
     for suite in document.iter():
         if tag(suite) not in {'testsuite','testsuites'}:continue
         members=[node for node in suite.iter() if tag(node)=='testcase']
-        observed={'tests':len(members), 'skipped':sum(node in skipped for node in members)}
-        for outcome,attribute in [('failure','failures'),('error','errors')]:
-            observed[attribute]=sum(any(tag(child)==outcome for child in node) for node in members)
+        observed={'tests':len(members), 'disabled':sum(node in disabled for node in members)}
+        for outcome,attribute in [('failure','failures'),('error','errors'),('skipped','skipped')]:
+            observed[attribute]=sum(outcome in reported[node] for node in members)
         for key,count in observed.items():
             if key in suite.attrib and (not re.fullmatch(r'[0-9]+',suite.attrib[key]) or int(suite.attrib[key])!=count):
+                # A contradictory total cannot confirm individual passes.
+                uncertain.update(members)
                 problems.append('JUnit '+key+' count differs from testcase nodes')
+    for node, case in zip(nodes, cases):
+        if node in uncertain and case['status']=='passed':
+            case['status']='unknown'
+    executed=[case['id'] for case in cases if case['status'] in {'passed','failed','error'}]
+    if not executed:problems.append('JUnit report contains zero executed testcases')
     return dict(reportDigest=digest(raw),testcases=cases,executedCaseIds=executed,problems=problems)
 
 
