@@ -48,10 +48,12 @@ installed it. For a fresh install, copy the commands from the
 [current Beta2 installation guide](https://github.com/AzzCraft/dasops/blob/main/README.md#1-install).
 Saved copies describe the Suite commit available when they were written.
 
-Start in a fresh directory. The [fixed Suite checkout](https://github.com/AzzCraft/das-suite/tree/65e7a023a792c9877fb0cc172fddd800c67fa3a7)
-pairs Standard `1.5.0-beta.2` with its corrected requirement excerpts, Cadence
-OSS `1.2.0-beta.2` and DASOps `1.2.2-beta.2`. The original Suite tag selects
-earlier sources. Use Git because project creation records the Suite commit.
+Start in a fresh directory. The [fixed Suite checkout](https://github.com/AzzCraft/das-suite/tree/3b543879e5f972b46f437f79c968add60c43ac95)
+selects Standard `1.5.0-beta.2`, DASOps `1.2.2-beta.2` and Cadence OSS
+`1.2.0-beta.2`. This checkout includes the updated English and Chinese
+specifications, document checks, test reporting fixes and matching Cadence
+rules. The original Suite tag selects earlier sources. Use Git because
+project creation records the Suite commit.
 
 Keep the virtual environment outside the checkout. Run these commands in
 order and stop if any command fails.
@@ -59,7 +61,7 @@ order and stop if any command fails.
 ```bash
 SUITE_ROOT="$PWD/das-suite"
 git clone --no-checkout https://github.com/AzzCraft/das-suite.git "$SUITE_ROOT"
-git -C "$SUITE_ROOT" checkout --detach 65e7a023a792c9877fb0cc172fddd800c67fa3a7
+git -C "$SUITE_ROOT" checkout --detach 3b543879e5f972b46f437f79c968add60c43ac95
 DASOPS_VENV="$HOME/.venvs/dasops-suite"
 python3 -m venv "$DASOPS_VENV"
 . "$DASOPS_VENV/bin/activate"
